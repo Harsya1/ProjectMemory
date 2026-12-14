@@ -1,3 +1,9 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/lockup-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./docs/assets/lockup-light.svg">
+  <img alt="project-memory — Procedural Memory for AI Coding Agents" src="./docs/assets/lockup-light.svg" width="480">
+</picture>
+
 # project-memory
 
 A cross-harness meta-skill built on the [Agent Skills (`agentskills.io`)](https://agentskills.io/specification) open standard.
@@ -78,6 +84,8 @@ ln -sfn ../../.agents/skills/<skill-slug> .claude/skills/<skill-slug>
 ## Commands
 
 Invoke directly as `/project-memory <subcommand>` in Antigravity, Claude Code, Hermes, OpenCode, or Cursor (`$project-memory` in Codex):
+
+![Core Skill Lifecycle & Command Router (v1.2.0)](./docs/assets/skill-lifecycle-flowchart-v1.2.0.png)
 
 | Command | Purpose |
 | :--- | :--- |
