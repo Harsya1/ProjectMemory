@@ -83,6 +83,7 @@ Choose the target before writing:
 
 ### 1. Survey Existing Skills & Choose Target
 Start **index-first**: read `.agents/INDEX.md` if present (or run `python3 <skill-dir>/scripts/fast.py index` when `.agents/skills/` has skills), triage candidates with `fast.py outline <slug>` (or `--all`), and read targeted sections via `fast.py section <slug> <Names>` before loading any full `SKILL.md`. Also inspect `.claude/skills/`, `AGENTS.md`, and any active companion or legacy global skills for this repo.
+- Check the active harness's in-context skill catalog (the installed-skills list the harness injects each session, including plugin and MCP skills) for relevant specialist skills: capture at most 1–2 strong complementary matches before creating anything new, and never re-create a topic an installed skill already covers.
 - Apply the **Target Selection** table above: extend and prune an existing skill in place whenever its scope already covers the topic; create a new `<topic-slug>/SKILL.md` only for a distinct, reusable workflow. Never create versioned sibling copies (`-v2`, `-v3`).
 - If companion or legacy skills already exist (in-repo or global), read them first without deleting or forcing removal. Note what they already cover accurately, what gaps need sharper procedural detail, and where older claims conflict with current code.
 - For in-repo targets, check git visibility (`git check-ignore -q .agents/skills/<skill-slug>/SKILL.md`). If gitignored, flag it to the user so they can decide between local-only skills or un-ignoring `.agents/skills/`.
@@ -98,7 +99,7 @@ Inspect current repository files, config, scripts, and recent git history for ev
 - **New topic skill (default):** start from [workflow-skill-template.md](./references/workflow-skill-template.md) with concrete steps, minimal **Wrong vs Right** code snippets from real code, real pitfalls, and a verification command.
 - **New cross-cutting repo baseline (optional):** start from [project-skill-template.md](./references/project-skill-template.md); delegate deep recurring workflows to topic skills instead of bloating the baseline.
 - **Existing skill:** audit every existing section against current code first. Replace outdated wording and delete obsolete rules before adding new ones.
-- **Continuity & cross-check:** when companion or legacy skills exist for the repo, do not duplicate their accurate specialist rules verbatim. Fill missing gaps and deeper verified details, then list them under `## Related Skills` (backticked names for global skills, relative links for in-repo siblings) with the precedence rule: agents may continue using existing skills and cross-check here, and when an older skill conflicts with current code on disk, this verified `SKILL.md` wins.
+- **Continuity & cross-check:** when companion or legacy skills exist for the repo, do not duplicate their accurate specialist rules verbatim. Fill missing gaps and deeper verified details, then list them under `## Related Skills` in exactly two formats: in-repo siblings as relative links (`- [sibling-skill](../<sibling-slug>/SKILL.md) — <scope>`) and installed harness skills as backticked canonical names with `*(optional, if installed in active harness)*` (max 2; never copy their instructions; never machine-local paths) — with the precedence rule: agents may continue using existing skills and cross-check here, and when an older skill conflicts with current code on disk, this verified `SKILL.md` wins.
 - **Frontmatter rules:**
   - `name` matches `<skill-slug>` (parent directory name).
   - `description` starts with `Use when`, states triggering context only (never summarizes workflow), ends with a period, and stays **<= 60 characters** so Hermes Agent does not clip or reject it.
@@ -123,6 +124,7 @@ Start the memory update report with the exact status line matching what happened
 
 Follow the banner with `git diff` and a brief **Added / Updated / Pruned** summary. When the skill is untracked or gitignored (`git diff` is empty), show the exact changed or created lines directly and state its gitignored/untracked status.
 - After creating or patching an in-repo skill, refresh the derived Level-0 index: `python3 <skill-dir>/scripts/fast.py index`.
+- If Step 1 captured 1–2 strong installed-skill matches, append a compact **Recommended Companion Skills** block to the chat summary using the active harness's invocation syntax (`/skill-name` in most harnesses, `$skill-name` in Codex, plus subcommand when relevant); skip the block entirely when there is no strong match.
 - When a `Stop` hook is wired via `pm.py wire --hooks`, drift is marked automatically outside the sandbox on the hook nudge/continuation pass (no manual `pm.py drift --mark` needed); if invoking `/project-memory save` or `audit` manually without an active `Stop` hook, run `python3 <skill-dir>/scripts/pm.py drift --mark` to clear drift for the reviewed state.
 - Do NOT auto-commit or push unless the user explicitly asks.
 - Note that most harnesses load skill indexes at session start, so a newly created skill appears in the next fresh session.
@@ -143,5 +145,5 @@ Follow the banner with `git diff` and a brief **Added / Updated / Pruned** summa
 - [ ] Content is actionable/procedural (not a passive note), with every path, snippet, and command verified on disk
 - [ ] `description` starts with `Use when`, ends with `.`, and is <= 60 characters
 - [ ] `validate.py --strict-hermes` exits `0`
-- [ ] Companion/legacy skills (if any) cross-referenced in `## Related Skills` with precedence rule instead of duplicated
+- [ ] Companion/legacy skills (if any) cross-referenced in `## Related Skills` with precedence rule instead of duplicated; installed harness skills as backticked canonical names with `*(optional, if installed in active harness)*` (max 2)
 - [ ] Exact `project-memory:` status banner (`created!`, `patched`, or `up to date`) plus diff and Added/Updated/Pruned summary presented to the user

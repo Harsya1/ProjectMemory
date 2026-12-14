@@ -42,5 +42,6 @@ Exact check proving the workflow succeeded:
 
 ## Related Skills
 
-Optional cross-check links (remove this section if none). Agents accustomed to an existing skill may keep using it and cross-check here; current repo on disk + verified in-repo skills win on conflict.
-- [repo-baseline](../<repo-slug>/SKILL.md) — cross-cutting repo invariants
+Optional cross-check links (remove this section if none). Two formats only: in-repo siblings as relative links; installed harness skills as backticked canonical names (max 2; never copy their instructions; no machine-local paths). Agents accustomed to an existing skill may keep using it and cross-check here; current repo on disk + verified in-repo skills win on conflict.
+- [sibling-skill](../<sibling-slug>/SKILL.md) — <scope>
+- `<skill-name>` *(optional, if installed in active harness)* — <when to invoke; do not duplicate its rules here>

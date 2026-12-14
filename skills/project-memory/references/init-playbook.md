@@ -39,6 +39,7 @@ PRDs and architecture docs frequently lag behind implementation.
 ## 4. Propose Candidate Topic Skills (Anti-Spam)
 
 Do **not** blindly generate dozens of thin skill files during `init`.
+- First check the active harness's in-context skill catalog for installed skills: do **not** propose a generic topic skill an installed skill already covers; propose only repo-specific rules that complement those skills and cross-reference them by canonical name under `## Related Skills`.
 - Identify **1–3 high-value candidate topic skills** from the repo's feature specs or recurring workflows (e.g., `api-be-fe-integration`, `bff-api-development`, `auth-session-flow`).
 - List those candidates in your reply so the user can choose which ones to generate via `/project-memory save <topic>`.
 
