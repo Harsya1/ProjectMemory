@@ -40,12 +40,13 @@ from _links import (  # noqa: E402
     is_non_portable_fs,
     legacy_windows_hermes_home,
     link_matches_target,
+    opencode_config_dir,
     portable_copy_reason,
     read_link_target,
     remove_link_safely,
     sync_dir_copy,
 )
-from validate import parse_frontmatter, validate_skill  # noqa: E402
+from validate import parse_frontmatter, read_skill_version, validate_skill  # noqa: E402
 
 try:
     from fast import check_index as fast_check_index  # noqa: E402
@@ -70,19 +71,6 @@ AGENTS_MD_SNIPPET = (
 def is_meta_repo(repo: Path) -> bool:
     """True when repo is the project-memory distribution repo itself."""
     return (repo / "skills" / SKILL_NAME / "SKILL.md").is_file()
-
-
-def read_skill_version(skill_md: Path) -> str:
-    if not skill_md.is_file():
-        return "unknown"
-    text = skill_md.read_text(encoding="utf-8", errors="replace")
-    if not text.startswith("---"):
-        return "unknown"
-    parts = text.split("---", 2)
-    if len(parts) < 3:
-        return "unknown"
-    fields, _ = parse_frontmatter(parts[1])
-    return fields.get("version", "unknown") or "unknown"
 
 
 def _norm_path_key(path: Path) -> str:
@@ -758,13 +746,6 @@ def cmd_hook(repo_arg: str | None, *, harness: str, threshold: int, timeout: flo
     except BaseException:
         print("{}")
     return 0
-
-
-def opencode_config_dir(home: Path) -> Path:
-    override = os.environ.get("OPENCODE_CONFIG_DIR", "").strip()
-    if override:
-        return Path(os.path.expanduser(override))
-    return home / ".config" / "opencode"
 
 
 def cmd_doctor(repo: Path | None) -> int:
