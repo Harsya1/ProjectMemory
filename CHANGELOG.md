@@ -8,12 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 - Installed harness-skill companion matching in `skills/project-memory/SKILL.md` (Steps 1, 3, and 5), `references/init-playbook.md` (Step 4), and both skill templates: inspects the active harness's in-context skill catalog (including plugin and MCP skills) for up to 2 complementary specialist matches, records portable backticked canonical names with `*(optional, if installed in active harness)*` under `## Related Skills` without duplicating their instructions, and appends a compact **Recommended Companion Skills** chat block using the active harness's invocation syntax (`/skill` or `$skill`).
-- "The Weaver" Neo-Brutalist brand lockups (`docs/assets/lockup-light.svg`, `docs/assets/lockup-dark.svg`) and theme-aware Core Skill Lifecycle & Command Router v2 outlined SVGs (`docs/assets/skill-lifecycle-light.svg`, `docs/assets/skill-lifecycle-dark.svg`).
+- Cross-harness `CLAUDE.md` `@AGENTS.md` passthrough in `skills/project-memory/scripts/pm.py` (`wire` appends `@AGENTS.md` idempotently only when `CLAUDE.md` already exists without a trigger; `status` reports `CLAUDE.md trigger` when present), backed by offline unit tests.
+- "The Weaver" Neo-Brutalist brand lockups (`docs/assets/lockup-light.svg`, `docs/assets/lockup-dark.svg`) and theme-aware Core Skill Lifecycle & Command Router v2 compressed PNGs (`docs/assets/skill-lifecycle-light.png`, `docs/assets/skill-lifecycle-dark.png`, `127 KB` each).
 
 ### Changed
-- Redesigned `README.md` with theme-aware `<picture>` lockup and lifecycle diagram, quick-navigation bar, Without-vs-With comparison table, 4-group command matrix aligned with the lifecycle router, and progressive-disclosure `<details>` operational guides.
+- Simplified public slash-command surface in `skills/project-memory/SKILL.md`, `skills/project-memory/assets/opencode-command.md`, and `README.md` to 5 core user commands (`init`, `save`, `audit`, `status`, `wire`) plus compact `doctor`/`update` maintenance notes while keeping `fast.py` and `pm.py drift` as internal/CLI helpers.
+- Redesigned `README.md` with theme-aware `<picture>` lockup and lifecycle diagram, quick-navigation bar, Without-vs-With comparison table, streamlined command table, and progressive-disclosure `<details>` operational guides.
 - Updated repository URLs and install references to `Harsya1/ProjectMemory` across `README.md`, `install.sh`, `skills/project-memory/scripts/pm.py`, and `tests/test_project_memory.py`.
-- Synced `skills/project-memory/assets/opencode-command.md` subcommand list with all 11 commands (`init`, `save`, `audit`, `status`, `wire`, `doctor`, `update`, `drift`, `index`, `outline`, `section`).
 
 ### Fixed
 - Hardened `LOCAL_PATH_PATTERNS` in `skills/project-memory/scripts/validate.py` to reject concrete global harness skill paths (`~/.config/opencode/skills/...`, `~/.claude/skills/...`, `~/.gemini/.../skills/...`, `~/.hermes/skills/...`, `~/.agents/skills/<slug>`, and Windows `%USERPROFILE%`/`%LOCALAPPDATA%` equivalents) while preserving template placeholders and bare directory references, with regression test coverage in `tests/test_project_memory.py`.

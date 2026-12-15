@@ -1,5 +1,5 @@
 ---
-description: Manage project memory skills (init, save, audit, status, wire, drift, index, outline, section, doctor, update)
+description: Manage project memory skills (init, save, audit, status, wire, doctor, update)
 ---
 
 Load and strictly follow the `project-memory` skill to handle this request.
