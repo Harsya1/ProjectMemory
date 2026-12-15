@@ -3,7 +3,7 @@ name: project-memory
 description: Use when creating or updating workflow or project SKILL.md.
 version: 1.2.1
 author: Harsya1 (github.com/Harsya1)
-argument-hint: "[init|save|audit|status|wire|doctor|update|drift|index|outline|section] [target]"
+argument-hint: "[init|save|audit|status|wire|doctor|update] [target]"
 license: MIT
 platforms: [linux, macos, windows]
 metadata:
@@ -23,17 +23,13 @@ Invoke as `/project-memory <subcommand>` (or `$project-memory` in Codex, or natu
 
 | Command | Action |
 | :--- | :--- |
-| `/project-memory init` | Read [init-playbook.md](./references/init-playbook.md). Run `python3 <skill-dir>/scripts/fast.py init-scan` (digest is authoritative for manifests & repo layout; no manifest re-reads unless warned, no structural `find`/glob), then targeted-read `<= 5` narrative docs/entry points to create/refresh `.agents/skills/<repo-slug>/SKILL.md` and propose 1–3 candidate topic skills. |
+| `/project-memory init` | Read [init-playbook.md](./references/init-playbook.md). Run `python3 <skill-dir>/scripts/fast.py init-scan` (authoritative for layout & manifests; no manifest re-reads unless warned, no structural `find`/glob), then targeted-read `<= 5` docs/entry points to create/refresh `.agents/skills/<repo-slug>/SKILL.md` and propose 1–3 candidate topic skills. |
 | `/project-memory save [topic]` *(default)* | Extract or patch a procedural workflow skill at `.agents/skills/<topic-slug>/SKILL.md` (or `~/.agents/skills/<topic-slug>/SKILL.md` only on explicit global request). |
 | `/project-memory audit [skill]` | Verify all `.agents/skills/*/SKILL.md` (or named skill) against disk, fix drift, prune fixed pitfalls, validate, and emit `patched` or `up to date`. |
-| `/project-memory index` | Run `python3 <skill-dir>/scripts/fast.py index` ([fast.py](./scripts/fast.py)): generate/refresh `.agents/INDEX.md` (`<= 1.5 KB` Level-0 table; verify with `fast.py check`). |
-| `/project-memory outline [slug]` | Run `python3 <skill-dir>/scripts/fast.py outline <slug>` (or `--all`): heading skeleton, `references/` list, and verification checklist without full-file reads. |
-| `/project-memory section <slug> <Names>` | Run `python3 <skill-dir>/scripts/fast.py section <slug> "Procedure,Pitfalls"`: read named `##` sections in one batched call. |
-| `/project-memory status` | Run `python3 <skill-dir>/scripts/pm.py status` ([pm.py](./scripts/pm.py)): read-only inventory of skills, line counts, strict validation, `.agents/INDEX.md` freshness, Claude links, Hermes trust, `AGENTS.md` trigger, and gitignore status. |
-| `/project-memory wire` | Run `python3 <skill-dir>/scripts/pm.py wire --dry-run` (then apply on confirmation) to safely link `.claude/skills/<slug>` (auto-copy on non-POSIX/exFAT/shared mounts, or pass `--copy` on dual-boot shared NTFS), refresh `.agents/INDEX.md` (`--skip-index` to skip), add the `AGENTS.md` trigger snippet, opt-in wire session-end hooks (`--hooks [antigravity,claude]`), and advise on per-OS `hermes skills trust` (`--trust-hermes` to execute). |
-| `/project-memory drift` | Run `python3 <skill-dir>/scripts/pm.py drift` ([pm.py](./scripts/pm.py)): detect source drift in the live working tree or since last audit (`--ci` for Git-history CI checks; `--mark` to record current state as reviewed). |
-| `/project-memory doctor` | Run `python3 <skill-dir>/scripts/pm.py doctor [repo]`: full `HEALTHY` / `UNHEALTHY` check across Python/git runtime, global harness links (including `%LOCALAPPDATA%\hermes` / `$HERMES_HOME` on Windows), Hermes `write_approval`, filesystem portability, filename casing, and target repo skills. |
-| `/project-memory update` | Run `python3 <skill-dir>/scripts/pm.py update --check` (then apply without `--check` on confirmation) to fast-forward a git install (`v<old> -> v<new>`) or show the upgrade command for standalone installs. |
+| `/project-memory status` | Run `python3 <skill-dir>/scripts/pm.py status` ([pm.py](./scripts/pm.py)): read-only inventory of skills, strict validation, `.agents/INDEX.md` freshness, Claude links, Hermes trust, `AGENTS.md`/`CLAUDE.md` triggers, and gitignore status. |
+| `/project-memory wire` | Run `python3 <skill-dir>/scripts/pm.py wire --dry-run` (then apply on confirmation) to link `.claude/skills/<slug>` (`--copy` on shared NTFS), refresh `.agents/INDEX.md` (`--skip-index` to skip), add the `AGENTS.md` trigger (+ `@AGENTS.md` in existing `CLAUDE.md`), wire opt-in hooks (`--hooks`), and advise on `hermes skills trust` (`--trust-hermes`). |
+
+Maintenance & internal helpers: `/project-memory doctor` (`pm.py doctor [repo]`) for `HEALTHY`/`UNHEALTHY` diagnostics, `/project-memory update` (`pm.py update --check`, then apply on confirmation) for git fast-forward updates; internal scripts `fast.py index|check|outline|section` and `pm.py drift` are invoked by the steps below or CI as needed.
 
 If invoked without a subcommand, route to `save` (or `init` when the user asks to bootstrap a project from its docs).
 

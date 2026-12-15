@@ -214,6 +214,14 @@ def agents_md_has_trigger(repo: Path) -> bool:
     return SKILL_NAME in agents_md.read_text(encoding="utf-8", errors="replace")
 
 
+def claude_md_has_trigger(repo: Path) -> bool:
+    claude_md = repo / "CLAUDE.md"
+    if not claude_md.is_file():
+        return False
+    text = claude_md.read_text(encoding="utf-8", errors="replace")
+    return "@AGENTS.md" in text or SKILL_NAME in text
+
+
 def _parse_yaml_path_scalar(raw: str) -> str:
     """Decode a YAML path scalar, preserving Windows backslashes in double-quoted strings."""
     s = raw.strip()
@@ -405,6 +413,8 @@ def cmd_status(repo: Path) -> int:
         print(f"Filesystem: {fs_type}{fs_note}")
     print(f"Git visibility: {gitignore_status(repo)}")
     print(f"AGENTS.md trigger: {'present' if agents_md_has_trigger(repo) else 'missing'}")
+    if (repo / "CLAUDE.md").is_file():
+        print(f"CLAUDE.md trigger: {'present' if claude_md_has_trigger(repo) else 'missing (@AGENTS.md)'}")
     print(f"Hermes trust: {ht}")
     if not ht.startswith("n/a") and find_git_root_dir(repo) is None:
         print("NOTE  [hermes] no .git found — Hermes only auto-discovers project skills inside a git repo.")
@@ -565,6 +575,18 @@ def cmd_wire(
             else:
                 agents_md.write_text(AGENTS_MD_SNIPPET, encoding="utf-8")
                 print("CREATED [AGENTS.md] with '## Project Memory' trigger")
+
+        claude_md = repo / "CLAUDE.md"
+        if claude_md.is_file():
+            if claude_md_has_trigger(repo):
+                print("OK    [CLAUDE.md] already references AGENTS.md / project-memory")
+            elif dry_run:
+                print("[dry-run] append '@AGENTS.md' passthrough to CLAUDE.md")
+            else:
+                existing_claude = claude_md.read_text(encoding="utf-8")
+                sep_c = "" if existing_claude.endswith("\n\n") else ("\n" if existing_claude.endswith("\n") else "\n\n")
+                claude_md.write_text(existing_claude + sep_c + "@AGENTS.md\n", encoding="utf-8")
+                print("UPDATED [CLAUDE.md] appended '@AGENTS.md' passthrough")
 
     if not skip_index:
         if not skills:

@@ -629,6 +629,47 @@ class TestPmCli(unittest.TestCase):
             self.assertEqual(second.returncode, 0, msg=second.stderr)
             self.assertIn("already linked", second.stdout)
             self.assertIn("already present", second.stdout)
+            self.assertFalse((repo / "CLAUDE.md").exists())
+
+    def test_wire_appends_agents_passthrough_to_existing_claude_md_idempotently(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            claude_md = repo / "CLAUDE.md"
+            claude_md.write_text("# Claude Project Guide\n", encoding="utf-8")
+
+            st_before = run_pm("status", str(repo))
+            self.assertEqual(st_before.returncode, 0, msg=st_before.stderr)
+            self.assertIn("CLAUDE.md trigger: missing (@AGENTS.md)", st_before.stdout)
+
+            dry = run_pm("wire", str(repo), "--dry-run")
+            self.assertEqual(dry.returncode, 0, msg=dry.stderr)
+            self.assertIn("append '@AGENTS.md' passthrough to CLAUDE.md", dry.stdout)
+            self.assertNotIn("@AGENTS.md", claude_md.read_text(encoding="utf-8"))
+
+            first = run_pm("wire", str(repo))
+            self.assertEqual(first.returncode, 0, msg=first.stderr)
+            self.assertIn("UPDATED [CLAUDE.md]", first.stdout)
+            self.assertIn("@AGENTS.md", claude_md.read_text(encoding="utf-8"))
+
+            st_after = run_pm("status", str(repo))
+            self.assertEqual(st_after.returncode, 0, msg=st_after.stderr)
+            self.assertIn("CLAUDE.md trigger: present", st_after.stdout)
+
+            second = run_pm("wire", str(repo))
+            self.assertEqual(second.returncode, 0, msg=second.stderr)
+            self.assertIn("OK    [CLAUDE.md]", second.stdout)
+            self.assertEqual(claude_md.read_text(encoding="utf-8").count("@AGENTS.md"), 1)
+
+    def test_wire_skips_claude_md_when_project_memory_already_mentioned(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            claude_md = repo / "CLAUDE.md"
+            claude_md.write_text("# Claude Guide\nRun /project-memory save.\n", encoding="utf-8")
+
+            res = run_pm("wire", str(repo))
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertIn("OK    [CLAUDE.md]", res.stdout)
+            self.assertNotIn("@AGENTS.md", claude_md.read_text(encoding="utf-8"))
 
     def test_wire_refuses_to_overwrite_non_symlink_in_claude_skills(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

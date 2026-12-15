@@ -48,9 +48,9 @@ Every write flow follows one 3-band lifecycle (**`ROUTE` → `WRITE` → `INDEX`
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/skill-lifecycle-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/skill-lifecycle-light.svg">
-    <img alt="Core Skill Lifecycle & Command Router — 3-band ROUTE, WRITE, and INDEX flow ending in human commit" src="./docs/assets/skill-lifecycle-light.svg" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/skill-lifecycle-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/skill-lifecycle-light.png">
+    <img alt="Core Skill Lifecycle & Command Router — 3-band ROUTE, WRITE, and INDEX flow ending in human commit" src="./docs/assets/skill-lifecycle-light.png" width="100%">
   </picture>
 </p>
 
@@ -93,12 +93,15 @@ project-memory: Skill '<skill-slug>' up to date (.agents/skills/<skill-slug>/SKI
 
 Invoke as `/project-memory <subcommand>` in Antigravity, Claude Code, Hermes, OpenCode, or Cursor (`$project-memory` in Codex). Running `/project-memory` without arguments defaults to `save`.
 
-| Group | Commands | Purpose | Output |
-| :--- | :--- | :--- | :--- |
-| **Create & Maintain** | `init` · `save [topic]` · `audit [skill]` | Bootstrap baseline via `init-scan`, extract/patch workflow playbooks, or verify existing skills against disk | Runs 5-step verified pipeline + diff for human commit |
-| **Inspect & Wire** | `status` · `wire` · `drift` | Read-only inventory, link `.claude/skills/` + `AGENTS.md` + opt-in hooks, and detect working-tree or CI source drift | Health report, wired entry files, or drift status |
-| **Fast Index (`fast.py`)** | `index` · `outline [slug]` · `section <slug> <Names>` | Build/verify `.agents/INDEX.md` (`<= 1.5 KB`), read heading skeletons (`--all`), or batch-read specific `##` sections | Deterministic Level-0 index & low-token triage |
-| **Operate & Diagnose** | `doctor` · `update` | Check Python/git runtime, global harness links, Hermes config, and repo health; fast-forward git installs safely | `HEALTHY`/`UNHEALTHY` verdict or `v<old> -> v<new>` update |
+| Command | Purpose | Output |
+| :--- | :--- | :--- |
+| **`init`** | Bootstrap baseline via `fast.py init-scan` (`<= 8 KB` digest) and propose 1–3 topic skills | `.agents/skills/<repo-slug>/SKILL.md` + diff |
+| **`save [topic]`** *(default)* | Extract or patch a procedural workflow playbook from real code | `.agents/skills/<topic-slug>/SKILL.md` + diff |
+| **`audit [skill]`** | Verify existing skills against disk, fix drift, and prune stale traps | `patched` or `up to date` banner + diff |
+| **`status`** | Read-only inventory, strict validation, index freshness, and trigger/link status | Repo skill health report |
+| **`wire`** | Link `.claude/skills/`, refresh `.agents/INDEX.md`, wire `AGENTS.md` (+ `@AGENTS.md` in existing `CLAUDE.md`), and opt-in `--hooks` | Wired repo plumbing (`--dry-run` first) |
+
+> **Maintenance & CLI helpers:** `/project-memory doctor` (`pm.py doctor`) and `/project-memory update` (`pm.py update --check`) handle self-diagnostics and safe git fast-forward updates. Internal `fast.py` (`index`, `check`, `outline`, `section`, `init-scan`) and `pm.py drift` scripts are called automatically by the workflow or CI.
 
 <details>
 <summary><strong>Full CLI flags &amp; direct script invocations (<code>pm.py</code>, <code>fast.py</code>, <code>validate.py</code>)</strong></summary>
@@ -201,7 +204,7 @@ Instructions alone are probabilistic. Layer up to three levels depending on how 
 
 ### 1. In your agent (`AGENTS.md` trigger)
 
-`pm.py wire` appends this index-first lookup + conditional Definition-of-Done snippet to `AGENTS.md` (and you can reference it from `CLAUDE.md` when used):
+`pm.py wire` appends this index-first lookup + conditional Definition-of-Done snippet to `AGENTS.md` (and automatically appends `@AGENTS.md` if the repo already has a `CLAUDE.md`):
 
 ```markdown
 ## Project Memory
