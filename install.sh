@@ -11,7 +11,7 @@ for candidate in python3 python; do
 done
 
 if [[ -z "$PY" ]]; then
-  echo "ERROR: Python 3.10+ is required (install Python 3 or use 'npx skills add Harsya1/project-memory')." >&2
+  echo "ERROR: Python 3.10+ is required (install Python 3 or use 'npx skills add Harsya1/ProjectMemory')." >&2
   exit 1
 fi
 

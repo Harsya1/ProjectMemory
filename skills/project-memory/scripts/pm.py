@@ -972,7 +972,7 @@ def cmd_update(check_only: bool, branch_override: str | None) -> int:
     if git_root is None:
         print(f"Installed {SKILL_NAME} v{old_ver} (standalone non-git copy at {SKILL_DIR}).")
         print("Upgrade using the method you installed with:")
-        print("  - npx skills:   npx skills add Harsya1/project-memory")
+        print("  - npx skills:   npx skills add Harsya1/ProjectMemory")
         print("  - Hermes CLI:   hermes skills update")
         print("  - Git clone:    git -C <repo> pull --ff-only && python3 <repo>/install.py --copy")
         return 0
