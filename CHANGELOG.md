@@ -4,6 +4,21 @@ All notable changes to `project-memory` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] - 2026-12-15
+
+### Added
+- Installed harness-skill companion matching in `skills/project-memory/SKILL.md` (Steps 1, 3, and 5), `references/init-playbook.md` (Step 4), and both skill templates: inspects the active harness's in-context skill catalog (including plugin and MCP skills) for up to 2 complementary specialist matches, records portable backticked canonical names with `*(optional, if installed in active harness)*` under `## Related Skills` without duplicating their instructions, and appends a compact **Recommended Companion Skills** chat block using the active harness's invocation syntax (`/skill` or `$skill`).
+- "The Weaver" Neo-Brutalist brand lockups (`docs/assets/lockup-light.svg`, `docs/assets/lockup-dark.svg`) and theme-aware Core Skill Lifecycle & Command Router v2 outlined SVGs (`docs/assets/skill-lifecycle-light.svg`, `docs/assets/skill-lifecycle-dark.svg`).
+
+### Changed
+- Redesigned `README.md` with theme-aware `<picture>` lockup and lifecycle diagram, quick-navigation bar, Without-vs-With comparison table, 4-group command matrix aligned with the lifecycle router, and progressive-disclosure `<details>` operational guides.
+- Updated repository URLs and install references to `Harsya1/ProjectMemory` across `README.md`, `install.sh`, `skills/project-memory/scripts/pm.py`, and `tests/test_project_memory.py`.
+- Synced `skills/project-memory/assets/opencode-command.md` subcommand list with all 11 commands (`init`, `save`, `audit`, `status`, `wire`, `doctor`, `update`, `drift`, `index`, `outline`, `section`).
+
+### Fixed
+- Hardened `LOCAL_PATH_PATTERNS` in `skills/project-memory/scripts/validate.py` to reject concrete global harness skill paths (`~/.config/opencode/skills/...`, `~/.claude/skills/...`, `~/.gemini/.../skills/...`, `~/.hermes/skills/...`, `~/.agents/skills/<slug>`, and Windows `%USERPROFILE%`/`%LOCALAPPDATA%` equivalents) while preserving template placeholders and bare directory references, with regression test coverage in `tests/test_project_memory.py`.
+- Deduplicated shared helper functions by consolidating `opencode_config_dir()` into `skills/project-memory/scripts/_links.py` and `read_skill_version()` into `skills/project-memory/scripts/validate.py`.
+
 ## [1.2.0] - 2026-12-11
 
 ### Added

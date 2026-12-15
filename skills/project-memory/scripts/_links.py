@@ -94,6 +94,14 @@ def legacy_windows_hermes_home(
     return legacy
 
 
+def opencode_config_dir(home: Path) -> Path:
+    """Resolve OpenCode config dir matching OPENCODE_CONFIG_DIR -> ~/.config/opencode."""
+    override = os.environ.get("OPENCODE_CONFIG_DIR", "").strip()
+    if override:
+        return Path(os.path.expanduser(override))
+    return home / ".config" / "opencode"
+
+
 def is_unc_path(path: Path) -> bool:
     raw = str(path)
     return raw.startswith("\\\\") or (os.name == "nt" and raw.startswith("//"))

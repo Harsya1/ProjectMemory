@@ -179,6 +179,36 @@ class TestValidator(unittest.TestCase):
             self.assertEqual(res.returncode, 1)
             self.assertIn("machine-local path", res.stderr)
 
+    def test_rejects_global_harness_skill_paths_but_allows_placeholders(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            skill_dir = Path(tmp) / "harness-paths"
+            skill_dir.mkdir()
+            f = skill_dir / "SKILL.md"
+            for bad_ref in (
+                "`~/.config/opencode/skills/impeccable/SKILL.md`",
+                "~/.claude/skills/security-audit/SKILL.md",
+                "`~/.agents/skills/security-audit/SKILL.md`",
+                "%LOCALAPPDATA%\\hermes\\skills\\demo\\SKILL.md",
+            ):
+                f.write_text(
+                    "---\nname: harness-paths\ndescription: Use when testing.\n---\n"
+                    f"See {bad_ref}\n",
+                    encoding="utf-8",
+                )
+                res = run_validator(str(f))
+                self.assertEqual(res.returncode, 1, msg=bad_ref)
+                self.assertIn("machine-local path", res.stderr, msg=bad_ref)
+
+            f.write_text(
+                "---\nname: harness-paths\ndescription: Use when testing.\n---\n"
+                "Global template: `~/.agents/skills/<topic-slug>/SKILL.md`.\n"
+                "Hermes Windows dir: `%LOCALAPPDATA%\\hermes`.\n",
+                encoding="utf-8",
+            )
+            ok = run_validator("--strict-hermes", str(f))
+            self.assertEqual(ok.returncode, 0, msg=ok.stderr)
+            self.assertEqual(ok.stderr.strip(), "")
+
     def test_rejects_broken_relative_link_and_ignores_code_links(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             skill_dir = Path(tmp) / "link-check"
@@ -461,7 +491,7 @@ class TestInstaller(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(ver.returncode, 0, msg=ver.stderr)
-            self.assertIn("project-memory 1.2.0", ver.stdout)
+            self.assertIn("project-memory 1.2.1", ver.stdout)
 
             dry = subprocess.run(
                 ["bash", str(INSTALLER_SH), "--dry-run"],
@@ -778,7 +808,7 @@ class TestDoctorAndUpdate(unittest.TestCase):
             res = run_pm("update", pm_script=copy_dir / "scripts" / "pm.py")
             self.assertEqual(res.returncode, 0, msg=res.stderr)
             self.assertIn("standalone non-git copy", res.stdout)
-            self.assertIn("npx skills add Harsya1/project-memory", res.stdout)
+            self.assertIn("npx skills add Harsya1/ProjectMemory", res.stdout)
 
     def test_doctor_checks_opencode_slash_command_present_missing_and_stale(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

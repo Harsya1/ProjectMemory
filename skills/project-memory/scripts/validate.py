@@ -25,6 +25,9 @@ LOCAL_PATH_PATTERNS = (
     re.compile(r"(?<![\w.-])/(?:home|Users)/[^\s`\"')>]+"),
     re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:\\[^\s`\"')>]+"),
     re.compile(r"\\\\wsl(?:\.localhost|\$)\\[^\s`\"')>]+"),
+    re.compile(r"(?<![\w.-])~/(?:\.config/opencode|\.claude|\.gemini/(?:config|antigravity)|\.hermes)/skills/[^\s`\"')>]+"),
+    re.compile(r"(?<![\w.-])~/\.agents/skills/(?!<)[^\s`\"')>]+"),
+    re.compile(r"%(?:USERPROFILE|LOCALAPPDATA)%\\[^\s`\"')>]*\\skills\\[^\s`\"')>]+"),
 )
 
 BLOCK_INDICATORS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
@@ -135,6 +138,21 @@ def parse_frontmatter(block: str) -> tuple[dict[str, str], list[str]]:
             errors.append(f"Unquoted ': ' in frontmatter key {key!r}; wrap value in quotes for valid YAML.")
         fields[key] = plain
     return fields, errors
+
+
+def read_skill_version(skill_md: Path) -> str:
+    """Read the frontmatter 'version' field from SKILL.md, returning 'unknown' if absent."""
+    if not skill_md.is_file():
+        return "unknown"
+    text = skill_md.read_text(encoding="utf-8", errors="replace")
+    if not re.match(r"^---\r?\n", text):
+        return "unknown"
+    close_match = re.search(r"\r?\n---(?:\r?\n|$)", text[3:])
+    if not close_match:
+        return "unknown"
+    fm_raw = text[3 : 3 + close_match.start()].lstrip("\r\n")
+    fields, _ = parse_frontmatter(fm_raw)
+    return fields.get("version", "unknown") or "unknown"
 
 
 def iter_non_fenced_lines(text: str, start_lineno: int = 1) -> Iterator[tuple[int, str]]:

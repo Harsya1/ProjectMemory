@@ -39,9 +39,9 @@ Durable, recurring failure modes encountered in this repo and their verified fix
 
 ## Related Skills
 
-List existing companion or legacy skills for this repo (remove this section if none exist). Agents accustomed to an existing skill may keep using it and cross-check here; when an older skill disagrees with current code on disk, this verified `SKILL.md` takes precedence.
-- `<companion-skill-name>` — <what it owns; avoid duplicating here>
-- [sibling-skill](../sibling-skill/SKILL.md) — <in-repo sibling skill, if applicable>
+List existing companion or legacy skills for this repo (remove this section if none exist). Two formats only: in-repo siblings as relative links; installed harness skills as backticked canonical names (max 2; never copy their instructions; no machine-local paths). Agents accustomed to an existing skill may keep using it and cross-check here; when an older skill disagrees with current code on disk, this verified `SKILL.md` takes precedence.
+- [sibling-skill](../<sibling-slug>/SKILL.md) — <in-repo sibling scope>
+- `<skill-name>` *(optional, if installed in active harness)* — <when to invoke; do not duplicate its rules here>
 
 ## References
 

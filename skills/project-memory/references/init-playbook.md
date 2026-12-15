@@ -33,12 +33,13 @@ PRDs and architecture docs frequently lag behind implementation.
   - **Code Map:** only non-obvious directories, entry points, and module ownership boundaries.
   - **Invariants:** cross-cutting auth, data-contract, security, and UI/domain rules.
   - **Commands & Verification:** exact verified install, dev, test, typecheck, lint, and build commands.
-  - **Pitfalls & Related Skills:** active baseline traps and cross-check references to companion/legacy skills without duplicating them.
+  - **Pitfalls & Related Skills:** active baseline traps and cross-check references. Before finalizing `## Related Skills`, check the active harness's in-context skill catalog (descriptions only; do **not** read external files from disk) and cross-reference up to 2 strong complementary installed harness skills by canonical name with `*(optional, if installed in active harness)*` alongside any repo companion/legacy skills without duplicating their rules.
 - Keep `SKILL.md` <= 200 lines. Offload dense per-feature specs, endpoint matrices, or schema references into `.agents/skills/<repo-slug>/references/<feature>.md` and link them with relative paths.
 
 ## 4. Propose Candidate Topic Skills (Anti-Spam)
 
 Do **not** blindly generate dozens of thin skill files during `init`.
+- Using the active harness's in-context skill catalog from Step 3, do **not** propose a generic topic skill an installed skill already covers; propose only repo-specific topic skills that complement those installed skills.
 - Identify **1–3 high-value candidate topic skills** from the repo's feature specs or recurring workflows (e.g., `api-be-fe-integration`, `bff-api-development`, `auth-session-flow`).
 - List those candidates in your reply so the user can choose which ones to generate via `/project-memory save <topic>`.
 
@@ -49,4 +50,4 @@ Resolve `<skill-dir>` as the directory containing `project-memory`'s `SKILL.md` 
 1. Run `python3 <skill-dir>/scripts/validate.py --strict-hermes .agents/skills/<repo-slug>/SKILL.md` until exit `0`.
 2. Run `python3 <skill-dir>/scripts/fast.py index` to create/refresh `.agents/INDEX.md`.
 3. Run `python3 <skill-dir>/scripts/pm.py status` to report gitignore visibility, `.agents/INDEX.md` freshness, `.claude/skills/` symlink status, Hermes project trust, and `AGENTS.md` trigger status (suggest `/project-memory wire` if unwired).
-4. Emit `project-memory: Skill '<repo-slug>' created! (.agents/skills/<repo-slug>/SKILL.md)` (or `project-memory: Skill '<repo-slug>' patched (...)` if refreshing an existing baseline), followed by the diff/summary and candidate topic skills. Never auto-commit.
+4. Emit `project-memory: Skill '<repo-slug>' created! (.agents/skills/<repo-slug>/SKILL.md)` (or `project-memory: Skill '<repo-slug>' patched (...)` if refreshing an existing baseline), followed by the diff/summary and candidate topic skills. If Step 3 captured 1–2 strong installed-skill matches, append a compact **Recommended Companion Skills** block in the active harness's invocation syntax (`/skill-name`, or `$skill-name` in Codex, plus subcommand/mode only if named in its catalog description); skip if none match. Never auto-commit.
