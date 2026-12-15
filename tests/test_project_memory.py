@@ -491,7 +491,7 @@ class TestInstaller(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(ver.returncode, 0, msg=ver.stderr)
-            self.assertIn("project-memory 1.2.0", ver.stdout)
+            self.assertIn("project-memory 1.2.1", ver.stdout)
 
             dry = subprocess.run(
                 ["bash", str(INSTALLER_SH), "--dry-run"],
@@ -808,7 +808,7 @@ class TestDoctorAndUpdate(unittest.TestCase):
             res = run_pm("update", pm_script=copy_dir / "scripts" / "pm.py")
             self.assertEqual(res.returncode, 0, msg=res.stderr)
             self.assertIn("standalone non-git copy", res.stdout)
-            self.assertIn("npx skills add Harsya1/project-memory", res.stdout)
+            self.assertIn("npx skills add Harsya1/ProjectMemory", res.stdout)
 
     def test_doctor_checks_opencode_slash_command_present_missing_and_stale(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

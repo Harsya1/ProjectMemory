@@ -1,7 +1,7 @@
 ---
 name: project-memory
 description: Use when creating or updating workflow or project SKILL.md.
-version: 1.2.0
+version: 1.2.1
 author: Harsya1 (github.com/Harsya1)
 argument-hint: "[init|save|audit|status|wire|doctor|update|drift|index|outline|section] [target]"
 license: MIT
