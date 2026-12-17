@@ -431,19 +431,21 @@ class TestInstaller(unittest.TestCase):
             first = run_installer(home)
             self.assertEqual(first.returncode, 0, msg=first.stderr)
 
-            agy_link = home / ".gemini" / "config" / "skills" / "project-memory"
+            agy_dest = home / ".gemini" / "config" / "skills" / "project-memory"
             hermes_link = hermes_dir / "skills" / "project-memory"
             agents_link = home / ".agents" / "skills" / "project-memory"
             claude_link = home / ".claude" / "skills" / "project-memory"
 
-            self.assertTrue(is_link_or_junction(agy_link))
-            self.assertTrue(link_matches_target(agy_link, SKILL_DIR))
+            self.assertFalse(is_link_or_junction(agy_dest))
+            self.assertTrue((agy_dest / "SKILL.md").is_file())
             self.assertTrue(is_link_or_junction(hermes_link))
+            self.assertTrue(link_matches_target(hermes_link, SKILL_DIR))
             self.assertTrue(is_link_or_junction(agents_link))
             self.assertFalse(claude_link.exists())
 
             second = run_installer(home)
             self.assertEqual(second.returncode, 0, msg=second.stderr)
+            self.assertIn("already installed (copy)", second.stdout)
             self.assertIn("already linked", second.stdout)
 
             # Foreign link in .claude must remain untouched during uninstall
@@ -453,9 +455,16 @@ class TestInstaller(unittest.TestCase):
 
             uninstalled = run_installer(home, "--uninstall")
             self.assertEqual(uninstalled.returncode, 0, msg=uninstalled.stderr)
-            self.assertFalse(is_link_or_junction(agy_link))
+            self.assertTrue(agy_dest.is_dir())
             self.assertFalse(is_link_or_junction(hermes_link))
             self.assertFalse(is_link_or_junction(agents_link))
+            self.assertTrue(is_link_or_junction(claude_link))
+            self.assertTrue(link_matches_target(claude_link, foreign))
+
+            # --force removes copied Antigravity skill while still preserving foreign link
+            forced = run_installer(home, "--uninstall", "--force")
+            self.assertEqual(forced.returncode, 0, msg=forced.stderr)
+            self.assertFalse(agy_dest.exists())
             self.assertTrue(is_link_or_junction(claude_link))
             self.assertTrue(link_matches_target(claude_link, foreign))
 
@@ -557,6 +566,118 @@ class TestInstaller(unittest.TestCase):
             res = run_installer(home, "--target", "agents")
             self.assertEqual(res.returncode, 1)
             self.assertIn("refusing to overwrite", res.stderr)
+
+    def test_copy_flag_converts_existing_link_to_copy_and_preserves_foreign_link(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            first = run_installer(home, "--target", "agents")
+            self.assertEqual(first.returncode, 0, msg=first.stderr)
+            dest = home / ".agents" / "skills" / "project-memory"
+            self.assertTrue(is_link_or_junction(dest))
+
+            dry = run_installer(home, "--target", "agents", "--copy", "--dry-run")
+            self.assertEqual(dry.returncode, 0, msg=dry.stderr)
+            self.assertIn("convert link to copy", dry.stdout)
+            self.assertTrue(is_link_or_junction(dest))
+
+            converted = run_installer(home, "--target", "agents", "--copy")
+            self.assertEqual(converted.returncode, 0, msg=converted.stderr)
+            self.assertIn("replaced link", converted.stdout)
+            self.assertFalse(is_link_or_junction(dest))
+            self.assertTrue((dest / "SKILL.md").is_file())
+
+            # Foreign link must still be refused even with --copy
+            foreign_src = home / "foreign-skill"
+            foreign_src.mkdir()
+            claude_dest = home / ".claude" / "skills" / "project-memory"
+            create_dir_link(claude_dest, foreign_src)
+            refused = run_installer(home, "--target", "claude", "--copy")
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("refusing to overwrite", refused.stderr)
+            self.assertTrue(link_matches_target(claude_dest, foreign_src))
+
+    def test_opencode_copy_converts_existing_skill_and_command_links(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            oc_dir = root / "custom-opencode"
+            env = {"OPENCODE_CONFIG_DIR": str(oc_dir)}
+
+            first = run_installer(home, "--target", "opencode", extra_env=env)
+            self.assertEqual(first.returncode, 0, msg=first.stderr)
+            skill_dest = oc_dir / "skills" / "project-memory"
+            cmd_dest = oc_dir / "commands" / "project-memory.md"
+            self.assertTrue(is_link_or_junction(skill_dest))
+
+            dry = run_installer(home, "--target", "opencode", "--copy", "--dry-run", extra_env=env)
+            self.assertEqual(dry.returncode, 0, msg=dry.stderr)
+            self.assertIn("convert link to copy", dry.stdout)
+            self.assertTrue(is_link_or_junction(skill_dest))
+
+            converted = run_installer(home, "--target", "opencode", "--copy", extra_env=env)
+            self.assertEqual(converted.returncode, 0, msg=converted.stderr)
+            self.assertFalse(is_link_or_junction(skill_dest))
+            self.assertTrue((skill_dest / "SKILL.md").is_file())
+            self.assertFalse(cmd_dest.is_symlink())
+            self.assertTrue(cmd_dest.is_file())
+
+    def test_antigravity_default_copy_migrates_link_updates_stale_and_supports_link_opt_in(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            agy_dest = home / ".gemini" / "config" / "skills" / "project-memory"
+            create_dir_link(agy_dest, SKILL_DIR)
+            self.assertTrue(is_link_or_junction(agy_dest))
+
+            # Default install for antigravity previews and performs link -> copy migration
+            dry = run_installer(home, "--target", "antigravity", "--dry-run")
+            self.assertEqual(dry.returncode, 0, msg=dry.stderr)
+            self.assertIn("convert link to copy", dry.stdout)
+            self.assertTrue(is_link_or_junction(agy_dest))
+
+            migrated = run_installer(home, "--target", "antigravity")
+            self.assertEqual(migrated.returncode, 0, msg=migrated.stderr)
+            self.assertIn("replaced link", migrated.stdout)
+            self.assertFalse(is_link_or_junction(agy_dest))
+            self.assertTrue((agy_dest / "SKILL.md").is_file())
+
+            # Stale antigravity copy refreshes automatically on plain re-run
+            stale_marker = agy_dest / "stale-extra.txt"
+            stale_marker.write_text("old\n", encoding="utf-8")
+            refreshed = run_installer(home, "--target", "antigravity")
+            self.assertEqual(refreshed.returncode, 0, msg=refreshed.stderr)
+            self.assertIn("UPDATED", refreshed.stdout)
+            self.assertFalse(stale_marker.exists())
+
+            # Explicit --link converts clean copy back to symlink/junction
+            dry_link = run_installer(home, "--target", "antigravity", "--link", "--dry-run")
+            self.assertEqual(dry_link.returncode, 0, msg=dry_link.stderr)
+            self.assertIn("convert copy to link", dry_link.stdout)
+            self.assertFalse(is_link_or_junction(agy_dest))
+
+            linked = run_installer(home, "--target", "antigravity", "--link")
+            self.assertEqual(linked.returncode, 0, msg=linked.stderr)
+            self.assertIn("replaced copy", linked.stdout)
+            self.assertTrue(is_link_or_junction(agy_dest))
+            self.assertTrue(link_matches_target(agy_dest, SKILL_DIR))
+
+            linked_again = run_installer(home, "--target", "antigravity", "--link")
+            self.assertEqual(linked_again.returncode, 0, msg=linked_again.stderr)
+            self.assertIn("already linked", linked_again.stdout)
+
+            # Stale copy refuses --link without --force, succeeds with --link --force
+            back_to_copy = run_installer(home, "--target", "antigravity")
+            self.assertEqual(back_to_copy.returncode, 0, msg=back_to_copy.stderr)
+            (agy_dest / "local-edit.txt").write_text("edited\n", encoding="utf-8")
+            refused_link = run_installer(home, "--target", "antigravity", "--link")
+            self.assertEqual(refused_link.returncode, 1)
+            self.assertIn("stale copy", refused_link.stderr)
+            forced_link = run_installer(home, "--target", "antigravity", "--link", "--force")
+            self.assertEqual(forced_link.returncode, 0, msg=forced_link.stderr)
+            self.assertTrue(is_link_or_junction(agy_dest))
+
+            # --copy and --link are mutually exclusive
+            conflict = run_installer(home, "--target", "antigravity", "--copy", "--link")
+            self.assertNotEqual(conflict.returncode, 0)
 
 
 class TestPmCli(unittest.TestCase):
@@ -878,6 +999,27 @@ class TestDoctorAndUpdate(unittest.TestCase):
             stale = run_pm("doctor", home=home, extra_env=env)
             self.assertEqual(stale.returncode, 0, msg=stale.stdout + stale.stderr)
             self.assertIn("differs from bundled asset", stale.stdout)
+
+    def test_doctor_warns_on_antigravity_symlink_and_passes_on_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            agy_dest = home / ".gemini" / "config" / "skills" / "project-memory"
+            create_dir_link(agy_dest, SKILL_DIR)
+
+            warn_doc = run_pm("doctor", home=home)
+            self.assertEqual(warn_doc.returncode, 0, msg=warn_doc.stdout + warn_doc.stderr)
+            self.assertIn("Verdict: HEALTHY", warn_doc.stdout)
+            self.assertIn("[WARN] [antigravity]", warn_doc.stdout)
+            self.assertIn("--copy", warn_doc.stdout)
+
+            migrated = run_installer(home, "--target", "antigravity")
+            self.assertEqual(migrated.returncode, 0, msg=migrated.stderr)
+
+            pass_doc = run_pm("doctor", home=home)
+            self.assertEqual(pass_doc.returncode, 0, msg=pass_doc.stdout + pass_doc.stderr)
+            self.assertIn("Verdict: HEALTHY", pass_doc.stdout)
+            self.assertIn("[PASS] [antigravity] standalone copy", pass_doc.stdout)
+            self.assertNotIn("[WARN] [antigravity]", pass_doc.stdout)
 
 
 class TestCrossOsAndDualBoot(unittest.TestCase):

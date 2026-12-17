@@ -835,7 +835,15 @@ def cmd_doctor(repo: Path | None) -> int:
         elif is_link_or_junction(dest):
             installed_any = True
             if link_matches_target(dest, SKILL_DIR):
-                report("PASS", f"[{label}] linked: {dest}")
+                if label == "antigravity":
+                    report(
+                        "WARN",
+                        f"[antigravity] symlinked install ({dest} -> {read_link_target(dest)}) may hit "
+                        "cross-repo read_file/sandbox boundaries; reinstall with: "
+                        "python3 install.py --target antigravity --copy",
+                    )
+                else:
+                    report("PASS", f"[{label}] linked: {dest}")
             else:
                 report("WARN", f"[{label}] links elsewhere: {dest} -> {read_link_target(dest)}")
         elif dest.is_dir():
