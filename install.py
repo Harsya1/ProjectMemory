@@ -7,6 +7,7 @@ import argparse
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 SKILL_NAME = "project-memory"
@@ -37,6 +38,7 @@ from _links import (  # noqa: E402
 from validate import parse_frontmatter, read_skill_version  # noqa: E402
 
 ALL_TARGET_NAMES = ("antigravity", "claude", "hermes", "opencode", "agents")
+DEFAULT_COPY_TARGETS = frozenset({"antigravity"})
 
 
 def target_dest(name: str, home: Path) -> Path:
@@ -99,6 +101,14 @@ def handle_opencode_command(home: Path, args: argparse.Namespace) -> int:
 
     if cmd_dest.is_symlink():
         if link_matches_target(cmd_dest, OPENCODE_CMD_SRC):
+            if args.copy:
+                if args.dry_run:
+                    print(f"[dry-run] convert command link to copy {cmd_dest} <- {OPENCODE_CMD_SRC}")
+                    return 0
+                cmd_dest.unlink()
+                shutil.copy2(OPENCODE_CMD_SRC, cmd_dest)
+                print(f"COPIED   [opencode:cmd] {cmd_dest} <- {OPENCODE_CMD_SRC} (replaced link)")
+                return 0
             print(f"OK       [opencode:cmd] already linked: {cmd_dest}")
             return 0
         print(
@@ -108,6 +118,15 @@ def handle_opencode_command(home: Path, args: argparse.Namespace) -> int:
         return 1
     if cmd_dest.exists():
         if file_matches_source(cmd_dest, OPENCODE_CMD_SRC):
+            if args.link and portable_copy_reason(cmd_dest, OPENCODE_CMD_SRC) is None:
+                if args.dry_run:
+                    print(f"[dry-run] convert command copy to link {cmd_dest} -> {OPENCODE_CMD_SRC}")
+                    return 0
+                cmd_dest.unlink()
+                mode = create_file_link_or_copy(cmd_dest, OPENCODE_CMD_SRC)
+                label = "COPIED" if mode == "copy" else "LINKED"
+                print(f"{label:8s} [opencode:cmd] {cmd_dest} -> {OPENCODE_CMD_SRC} (replaced copy)")
+                return 0
             print(f"OK       [opencode:cmd] already installed: {cmd_dest}")
             return 0
         if args.force and cmd_dest.is_file():
@@ -152,6 +171,23 @@ def is_copied_project_memory(dest: Path) -> bool:
     return fields.get("name") == SKILL_NAME
 
 
+def _replace_copy_with_link(dest: Path, src: Path) -> str:
+    """Replace a managed copied skill directory with a symlink/junction, rolling back on error."""
+    tmp_root = Path(tempfile.mkdtemp(prefix=f".{dest.name}.pm-link-", dir=str(dest.parent)))
+    backup = tmp_root / "old"
+    try:
+        dest.rename(backup)
+        try:
+            mode = create_dir_link(dest, src)
+        except OSError:
+            if backup.exists() and not dest.exists():
+                backup.rename(dest)
+            raise
+        return mode
+    finally:
+        shutil.rmtree(tmp_root, ignore_errors=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Install or uninstall the project-memory skill across AI harnesses (Linux, macOS, Windows)."
@@ -165,10 +201,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Install into all supported harnesses (creates missing parent dirs).",
     )
-    parser.add_argument(
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
         "--copy",
         action="store_true",
-        help="Copy skill files instead of creating a symlink/junction (fallback for non-NTFS drives).",
+        help="Copy skill files instead of creating a symlink/junction (also converts existing repo links to copies).",
+    )
+    mode_group.add_argument(
+        "--link",
+        action="store_true",
+        help="Force symlink/junction mode even for targets that default to standalone copy (e.g. antigravity).",
     )
     parser.add_argument(
         "--dry-run",
@@ -244,9 +286,19 @@ def main(argv: list[str] | None = None) -> int:
                 status = 1
             continue
 
+        use_copy = args.copy or (name in DEFAULT_COPY_TARGETS and not args.link)
+
         if is_link_or_junction(dest):
             if link_matches_target(dest, SRC_DIR):
-                print(f"OK       [{name}] already linked: {dest} -> {SRC_DIR}")
+                if use_copy:
+                    if args.dry_run:
+                        print(f"[dry-run] convert link to copy {dest} <- {SRC_DIR}")
+                    else:
+                        remove_link_safely(dest)
+                        sync_dir_copy(dest, SRC_DIR)
+                        print(f"COPIED   [{name}] {dest} <- {SRC_DIR} (replaced link)")
+                else:
+                    print(f"OK       [{name}] already linked: {dest} -> {SRC_DIR}")
             else:
                 print(
                     f"ERROR    [{name}] {dest} already links to {read_link_target(dest)} (refusing to overwrite)",
@@ -255,9 +307,35 @@ def main(argv: list[str] | None = None) -> int:
                 status = 1
         elif dest.exists():
             if dest.is_dir() and is_copied_project_memory(dest):
-                if dir_matches_source(dest, SRC_DIR):
+                if args.link:
+                    if not dir_matches_source(dest, SRC_DIR) and not args.force:
+                        print(
+                            f"ERROR    [{name}] {dest} is a stale copy (re-run with --link --force to replace with link)",
+                            file=sys.stderr,
+                        )
+                        status = 1
+                    else:
+                        reason = portable_copy_reason(dest, SRC_DIR)
+                        if reason is not None:
+                            print(f"OK       [{name}] keeping copy ({reason} does not support portable links): {dest}")
+                        elif args.dry_run:
+                            print(f"[dry-run] convert copy to link {dest} -> {SRC_DIR}")
+                        else:
+                            try:
+                                mode = _replace_copy_with_link(dest, SRC_DIR)
+                            except OSError as exc:
+                                print(f"ERROR    [{name}] {exc} (retry with --copy)", file=sys.stderr)
+                                status = 1
+                            else:
+                                label = (
+                                    f"COPIED ({reason or 'portable'} fallback)"
+                                    if mode == "copy"
+                                    else f"LINKED ({mode})"
+                                )
+                                print(f"{label:8s} [{name}] {dest} -> {SRC_DIR} (replaced copy)")
+                elif dir_matches_source(dest, SRC_DIR):
                     print(f"OK       [{name}] already installed (copy): {dest}")
-                elif args.copy or args.force:
+                elif use_copy or args.force:
                     if args.dry_run:
                         print(f"[dry-run] update copy {SRC_DIR} -> {dest}")
                     else:
@@ -276,9 +354,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 status = 1
         elif args.dry_run:
-            mode = "copy" if args.copy else "link"
+            mode = "copy" if use_copy else "link"
             print(f"[dry-run] {mode} {SRC_DIR} -> {dest}")
-        elif args.copy:
+        elif use_copy:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(SRC_DIR, dest, ignore=COPY_IGNORE)
             print(f"COPIED   [{name}] {dest} <- {SRC_DIR}")

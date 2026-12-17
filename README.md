@@ -152,16 +152,18 @@ cd ProjectMemory
 **Linux / macOS / WSL:**
 ```bash
 ./install.sh --dry-run   # preview detected harnesses
-./install.sh             # symlink into detected harnesses + ~/.agents/skills
+./install.sh             # symlink into detected harnesses + ~/.agents/skills (antigravity defaults to standalone copy)
 ```
 
 **Windows (PowerShell / cmd):**
 ```powershell
 python install.py --dry-run
-python install.py        # uses NTFS Directory Junction (no Admin required)
+python install.py        # uses NTFS Directory Junction (no Admin required; antigravity defaults to standalone copy)
 ```
 
-> **Boundary:** `install.py` manages **machine-level** global harness links (`~/.gemini`, `~/.claude`, `~/.hermes`, `~/.config/opencode`, `~/.agents`). `pm.py wire` manages **repo-level** plumbing (`.claude/skills/<slug>`, `.agents/INDEX.md`, `AGENTS.md`, hooks, Hermes project trust). `install.py --uninstall` never touches target-repo files.
+> **Antigravity sandbox & boundary safety:** `install.py` installs `antigravity` (`~/.gemini/config/skills/project-memory`) as a **standalone copy by default** so cross-repo symlinks do not trigger `read_file` or workspace-sandbox blocks in other repositories. Re-run `./install.sh` (or `python3 install.py`) after `git pull` to refresh copies, or pass `--link` to force a live symlink during local meta-skill development.
+>
+> **Boundary:** `install.py` manages **machine-level** global harness links/copies (`~/.gemini`, `~/.claude`, `~/.hermes`, `~/.config/opencode`, `~/.agents`). `pm.py wire` manages **repo-level** plumbing (`.claude/skills/<slug>`, `.agents/INDEX.md`, `AGENTS.md`, hooks, Hermes project trust). `install.py --uninstall` never touches target-repo files.
 
 <details>
 <summary><strong>Installer options &amp; WSL repo + Windows OpenCode setup</strong></summary>
@@ -173,8 +175,9 @@ Options supported by both `install.py` and `./install.sh`:
 ```bash
 python3 install.py --target antigravity,claude,hermes,opencode,agents
 python3 install.py --all
-python3 install.py --copy              # standalone copy fallback (e.g. non-NTFS drives or strict sandboxes)
-python3 install.py --uninstall         # safely removes repo links (--force for copies)
+python3 install.py --copy              # standalone copy for all targets (converts existing repo links in place)
+python3 install.py --link              # force symlink/junction mode (including antigravity)
+python3 install.py --uninstall         # safely removes repo links (--force also removes copied skills)
 python3 install.py --version
 ```
 
@@ -223,7 +226,7 @@ python3 skills/project-memory/scripts/pm.py wire /path/to/target-repo --hooks
 - Non-destructively deep-merges `project-memory-drift` into `.agents/hooks.json` and `hooks.Stop` into `.claude/settings.json` (atomic writes, refuses corrupt JSON).
 - `pm.py hook` is strictly fail-open (`exit 0`, `{}`) with a 2-second time budget, loop guards (`stop_hook_active`, `continuationActive`, `executionNum > 0`) plus harness-independent mark-on-nudge outside the sandbox, and automatic suppression when `.agents/skills/` was already updated.
 - State lives outside the working tree in `<git-common-dir>/project-memory-state.json` (worktree-safe, keyed by repo path with per-file content hashes).
-- *Sandboxed CLI tip:* If your harness runs commands inside a strict workspace sandbox that blocks symlinks to other repos, install globally with `python3 install.py --copy`.
+- *Sandboxed CLI tip:* `antigravity` installs as a standalone copy by default; if another harness runs commands inside a strict workspace sandbox that blocks symlinks to other repos, install globally with `python3 install.py --copy` (converts existing repo links in place).
 
 ### 3. Scheduled audits & CI drift net (Hermes Cron & GitHub Actions)
 
@@ -289,7 +292,7 @@ python3 skills/project-memory/scripts/pm.py doctor .
 bash -n install.sh
 ```
 
-- **Upgrading from `v1.1.x`:** Symlinked/junctioned git installs receive `fast.py` automatically after `git pull` (or `/project-memory update`). Standalone/copied installs (`install.py --copy` or `npx skills add`) should pull `v1` and re-run `python3 install.py` (or `npx skills add Harsya1/ProjectMemory`).
+- **Upgrading from `v1.1.x`:** Symlinked/junctioned git installs receive `fast.py` automatically after `git pull` (or `/project-memory update`). Standalone/copied installs (including default `antigravity`, `install.py --copy`, or `npx skills add`) should pull `v1` and re-run `python3 install.py` (or `npx skills add Harsya1/ProjectMemory`).
 
 </details>
 
