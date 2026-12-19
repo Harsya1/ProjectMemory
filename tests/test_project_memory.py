@@ -1461,6 +1461,65 @@ class TestCrossOsAndDualBoot(unittest.TestCase):
             self.assertIn("Wrong-case skill file", doc.stdout)
             self.assertIn("Verdict: UNHEALTHY", doc.stdout)
 
+    def test_windows_junction_prefers_winapi_and_blocks_cmd_metacharacters(self) -> None:
+        import types
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_special = root / "R&D%20" / "skill-src"
+            src_special.mkdir(parents=True)
+            (src_special / "SKILL.md").write_text("---\nname: demo\ndescription: Use when testing.\n---\n", encoding="utf-8")
+            dest_special = root / "R&D%20" / "link-dest"
+
+            # 1) _winapi.CreateJunction is preferred with exact (src, dst) order and zero cmd.exe call
+            calls: list[tuple[str, str]] = []
+            fake_winapi = types.SimpleNamespace(CreateJunction=lambda s, d: calls.append((s, d)))
+            with (
+                mock.patch.dict(sys.modules, {"_winapi": fake_winapi}),
+                mock.patch.object(_links.subprocess, "run", side_effect=AssertionError("cmd.exe must not run")),
+            ):
+                mode = _links._create_windows_junction(dest_special, src_special)
+            self.assertEqual(mode, "junction")
+            self.assertEqual(calls, [(str(src_special), str(dest_special))])
+
+            # 2) Non-NTFS winerror=50 falls back cleanly to portable copy
+            def raise_not_supported(_s: str, _d: str) -> None:
+                err = OSError("not supported")
+                err.winerror = 50  # type: ignore[attr-defined]
+                raise err
+
+            fake_winapi_unsup = types.SimpleNamespace(CreateJunction=raise_not_supported)
+            dest_copy = root / "exfat-dest"
+            with mock.patch.dict(sys.modules, {"_winapi": fake_winapi_unsup}):
+                mode_copy = _links._create_windows_junction(dest_copy, src_special)
+            self.assertEqual(mode_copy, "copy")
+            self.assertTrue((dest_copy / "SKILL.md").is_file())
+
+            # 3) Without _winapi: unsafe shell metacharacters are refused without invoking cmd.exe
+            with (
+                mock.patch.dict(sys.modules, {"_winapi": None}),
+                mock.patch.object(_links.subprocess, "run", side_effect=AssertionError("cmd.exe must not run")),
+            ):
+                with self.assertRaises(OSError) as ctx:
+                    _links._create_windows_junction(dest_special, src_special)
+            self.assertIn("shell metacharacters", str(ctx.exception))
+
+            # 4) Without _winapi: safe paths use cmd /d /c mklink /J
+            safe_src = root / "safe_src"
+            safe_src.mkdir()
+            safe_dest = root / "safe_dest"
+            ok_proc = subprocess.CompletedProcess(["cmd"], 0, stdout="", stderr="")
+            with (
+                mock.patch.dict(sys.modules, {"_winapi": None}),
+                mock.patch.object(_links.subprocess, "run", return_value=ok_proc) as run_mock,
+            ):
+                mode_cmd = _links._create_windows_junction(safe_dest, safe_src)
+            self.assertEqual(mode_cmd, "junction")
+            self.assertEqual(
+                run_mock.call_args[0][0],
+                ["cmd", "/d", "/c", "mklink", "/J", str(safe_dest), str(safe_src)],
+            )
+
 
 class TestDriftAndHooks(unittest.TestCase):
     def _git(self, cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:

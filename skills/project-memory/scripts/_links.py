@@ -26,6 +26,8 @@ _IGNORED_COPY_SUFFIXES = frozenset({".pyc", ".pyo"})
 COPY_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".DS_Store", "Thumbs.db")
 _ENV_VAR_RE = re.compile(r"%([^%]+)%|\$\{([^}]+)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 _MACOS_MOUNT_RE = re.compile(r"^.+? on (.+?) \(([^,)]+)")
+_CMD_UNSAFE_CHARS_RE = re.compile(r'[&|<>^%!"\r\n]')
+_WIN_JUNCTION_UNSUPPORTED_ERRORS = frozenset({1, 50, 4390})
 
 
 def _expand_env_and_home(raw: str, home: Path, env: Mapping[str, str]) -> str:
@@ -406,6 +408,53 @@ def sync_dir_copy(dest: Path, src: Path) -> None:
         shutil.rmtree(tmp_root, ignore_errors=True)
 
 
+def _create_windows_junction(dest: Path, abs_target: Path) -> str:
+    """Create a Windows NTFS directory junction safely without shell injection."""
+    winapi_err: OSError | None = None
+    try:
+        import _winapi  # type: ignore[import-not-found]
+    except ImportError:
+        create_junction = None
+    else:
+        create_junction = getattr(_winapi, "CreateJunction", None)
+
+    if create_junction is not None:
+        try:
+            # _winapi.CreateJunction argument order is (src_target, dst_link), opposite of mklink /J
+            create_junction(str(abs_target), str(dest))
+            return "junction"
+        except OSError as exc:
+            winapi_err = exc
+            if not dest.exists() and getattr(exc, "winerror", None) in _WIN_JUNCTION_UNSUPPORTED_ERRORS:
+                shutil.copytree(abs_target, dest, ignore=COPY_IGNORE)
+                return "copy"
+            if not isinstance(exc, PermissionError):
+                raise OSError(f"Failed to create symlink or NTFS junction at {dest}: {exc}") from exc
+
+    dest_str, target_str = str(dest), str(abs_target)
+    if _CMD_UNSAFE_CHARS_RE.search(dest_str) or _CMD_UNSAFE_CHARS_RE.search(target_str):
+        detail = f"{winapi_err}; " if winapi_err is not None else ""
+        raise OSError(
+            f"Failed to create symlink or NTFS junction at {dest}: "
+            f"{detail}refusing cmd.exe fallback for path with shell metacharacters (retry with --copy)"
+        )
+
+    res = subprocess.run(
+        ["cmd", "/d", "/c", "mklink", "/J", dest_str, target_str],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if res.returncode == 0:
+        return "junction"
+    detail = (res.stderr or res.stdout).strip() or f"exit {res.returncode}"
+    if not dest.exists() and ("ntfs" in detail.lower() or "not supported" in detail.lower()):
+        shutil.copytree(abs_target, dest, ignore=COPY_IGNORE)
+        return "copy"
+    raise OSError(f"Failed to create symlink or NTFS junction at {dest}: {detail}")
+
+
 def create_dir_link(
     dest: Path,
     target: Path,
@@ -432,19 +481,7 @@ def create_dir_link(
         os.symlink(link_target_str or str(abs_target), str(dest), target_is_directory=True)
         return "symlink"
     except OSError:
-        res = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(dest), str(abs_target)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if res.returncode == 0:
-            return "junction"
-        detail = (res.stderr or res.stdout).strip() or f"exit {res.returncode}"
-        if not dest.exists() and ("ntfs" in detail.lower() or "not supported" in detail.lower()):
-            shutil.copytree(abs_target, dest, ignore=COPY_IGNORE)
-            return "copy"
-        raise OSError(f"Failed to create symlink or NTFS junction at {dest}: {detail}")
+        return _create_windows_junction(dest, abs_target)
 
 
 def remove_link_safely(path: Path) -> None:
