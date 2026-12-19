@@ -21,6 +21,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from _drift import (  # noqa: E402
     DEFAULT_DRIFT_THRESHOLD,
     DEFAULT_HOOK_TIMEOUT,
+    _atomic_write_text,
     compute_drift,
     has_drift_baseline,
     mark_drift_reviewed,
@@ -37,6 +38,7 @@ from _links import (  # noqa: E402
     is_dangling_link,
     is_git_symlink_stub,
     is_link_or_junction,
+    is_managed_opencode_command,
     is_non_portable_fs,
     legacy_windows_hermes_home,
     link_matches_target,
@@ -158,6 +160,35 @@ def claude_link_state(repo: Path, slug: str, skill_dir: Path) -> str:
         return "conflict (not a link)"
     if dest.exists():
         return "conflict (not a link)"
+    return "missing"
+
+
+def opencode_skill_shadows(repo: Path, slug: str, skill_dir: Path) -> bool:
+    """Return True if .opencode/skills/<slug> exists as a separate entry that shadows .agents/skills/<slug>."""
+    oc_entry = repo / ".opencode" / "skills" / slug
+    if not is_link_or_junction(oc_entry) and not oc_entry.exists():
+        return False
+    if is_link_or_junction(oc_entry) and link_matches_target(oc_entry, skill_dir):
+        return False
+    return True
+
+
+def opencode_repo_cmd_state(repo: Path) -> str:
+    dest = repo / ".opencode" / "commands" / f"{SKILL_NAME}.md"
+    if is_link_or_junction(dest):
+        if is_dangling_link(dest):
+            return f"conflict (dangling link to {read_link_target(dest)})"
+        if OPENCODE_CMD_SRC.is_file() and link_matches_target(dest, OPENCODE_CMD_SRC):
+            return "linked"
+        return f"conflict (points to {read_link_target(dest)})"
+    if dest.is_file():
+        if OPENCODE_CMD_SRC.is_file() and file_matches_source(dest, OPENCODE_CMD_SRC):
+            return "installed"
+        if is_managed_opencode_command(dest):
+            return "stale (run wire --opencode to refresh)"
+        return "customized"
+    if dest.exists():
+        return "conflict (not a file)"
     return "missing"
 
 
@@ -415,6 +446,11 @@ def cmd_status(repo: Path) -> int:
     print(f"AGENTS.md trigger: {'present' if agents_md_has_trigger(repo) else 'missing'}")
     if (repo / "CLAUDE.md").is_file():
         print(f"CLAUDE.md trigger: {'present' if claude_md_has_trigger(repo) else 'missing (@AGENTS.md)'}")
+    oc_cmd_state = opencode_repo_cmd_state(repo)
+    if oc_cmd_state != "missing":
+        print(f"OpenCode command: {oc_cmd_state} (.opencode/commands/{SKILL_NAME}.md)")
+        if oc_cmd_state.startswith(("stale", "conflict")):
+            print(f"WARN  [opencode] .opencode/commands/{SKILL_NAME}.md: {oc_cmd_state}", file=sys.stderr)
     print(f"Hermes trust: {ht}")
     if not ht.startswith("n/a") and find_git_root_dir(repo) is None:
         print("NOTE  [hermes] no .git found — Hermes only auto-discovers project skills inside a git repo.")
@@ -473,6 +509,12 @@ def cmd_status(repo: Path) -> int:
         claude_state = claude_link_state(repo, slug, skill_dir)
         state = "ERROR" if errors else ("WARN" if warnings else "OK")
         print(f"  - {slug}: {state} ({line_count} lines, claude-link: {claude_state})")
+        if opencode_skill_shadows(repo, slug, skill_dir):
+            print(
+                f"      WARN  [opencode] .opencode/skills/{slug} shadows .agents/skills/{slug} "
+                "(OpenCode loads .opencode/skills/ first)",
+                file=sys.stderr,
+            )
         for w in warnings:
             print(f"      WARN  {w}", file=sys.stderr)
         for e in errors:
@@ -492,6 +534,7 @@ def cmd_wire(
     copy_mode: bool = False,
     hooks: str | None = None,
     skip_index: bool = False,
+    opencode_cmd: bool = False,
 ) -> int:
     skills, _ = discover_skills(repo)
     status = 0
@@ -620,6 +663,43 @@ def cmd_wire(
                     )
                 for w in idx_res.get("warnings", []):
                     print(f"WARN  [index] {w}", file=sys.stderr)
+
+    if opencode_cmd:
+        oc_dest = repo / ".opencode" / "commands" / f"{SKILL_NAME}.md"
+        if not OPENCODE_CMD_SRC.is_file():
+            print(f"ERROR [opencode] asset not found: {OPENCODE_CMD_SRC}", file=sys.stderr)
+            status = 1
+        else:
+            oc_state = opencode_repo_cmd_state(repo)
+            if oc_state == "installed":
+                print(f"OK    [opencode] .opencode/commands/{SKILL_NAME}.md already up to date")
+            elif oc_state == "linked":
+                if copy_mode:
+                    if dry_run:
+                        print(f"[dry-run] convert link to copy .opencode/commands/{SKILL_NAME}.md")
+                    else:
+                        oc_dest.unlink()
+                        _atomic_write_text(oc_dest, OPENCODE_CMD_SRC.read_text(encoding="utf-8"))
+                        print(f"COPIED [opencode] .opencode/commands/{SKILL_NAME}.md (replaced link)")
+                else:
+                    print(f"OK    [opencode] already linked: .opencode/commands/{SKILL_NAME}.md")
+            elif oc_state.startswith("stale"):
+                if dry_run:
+                    print(f"[dry-run] update .opencode/commands/{SKILL_NAME}.md")
+                else:
+                    _atomic_write_text(oc_dest, OPENCODE_CMD_SRC.read_text(encoding="utf-8"))
+                    print(f"UPDATED [opencode] .opencode/commands/{SKILL_NAME}.md")
+            elif oc_state == "customized" or oc_state.startswith("conflict"):
+                print(
+                    f"ERROR [opencode] .opencode/commands/{SKILL_NAME}.md: {oc_state} (refusing to overwrite)",
+                    file=sys.stderr,
+                )
+                status = 1
+            elif dry_run:
+                print(f"[dry-run] write .opencode/commands/{SKILL_NAME}.md")
+            else:
+                _atomic_write_text(oc_dest, OPENCODE_CMD_SRC.read_text(encoding="utf-8"))
+                print(f"WIRED [opencode] wrote .opencode/commands/{SKILL_NAME}.md")
 
     ht = hermes_trust_status(repo)
     if ht == "trusted":
@@ -947,6 +1027,13 @@ def cmd_doctor(repo: Path | None) -> int:
             elif (repo / ".claude").is_dir():
                 report("WARN", f"Claude link '.claude/skills/{slug}' missing (run /project-memory wire)")
 
+            if opencode_skill_shadows(repo, slug, sf.parent):
+                report(
+                    "WARN",
+                    f"OpenCode shadow '.opencode/skills/{slug}' overrides '.agents/skills/{slug}' "
+                    "(OpenCode loads .opencode/skills/ first)",
+                )
+
         if skills or (repo / ".agents" / "INDEX.md").is_file():
             if fast_check_index is None:
                 report("WARN", "Skills index check skipped: fast.py unavailable (reinstall project-memory)")
@@ -977,6 +1064,19 @@ def cmd_doctor(repo: Path | None) -> int:
         else:
             report("WARN", "AGENTS.md missing project-memory trigger (run /project-memory wire)")
 
+        oc_repo_state = opencode_repo_cmd_state(repo)
+        if oc_repo_state in ("installed", "linked"):
+            report("PASS", f"Repo OpenCode command '.opencode/commands/{SKILL_NAME}.md' up to date")
+        elif oc_repo_state.startswith("stale"):
+            report(
+                "WARN",
+                f"Repo OpenCode command '.opencode/commands/{SKILL_NAME}.md' is stale (run /project-memory wire --opencode)",
+            )
+        elif oc_repo_state == "customized":
+            report("INFO", f"Repo OpenCode command '.opencode/commands/{SKILL_NAME}.md' is customized")
+        elif oc_repo_state.startswith("conflict"):
+            report("FAIL", f"Repo OpenCode command '.opencode/commands/{SKILL_NAME}.md': {oc_repo_state}")
+
         ht = hermes_trust_status(repo)
         if ht == "trusted":
             report("PASS", "Hermes project trust enabled")
@@ -1004,7 +1104,7 @@ def cmd_update(check_only: bool, branch_override: str | None) -> int:
         print("Upgrade using the method you installed with:")
         print("  - npx skills:   npx skills add Harsya1/ProjectMemory")
         print("  - Hermes CLI:   hermes skills update")
-        print("  - Git clone:    git -C <repo> pull --ff-only && python3 <repo>/install.py --copy")
+        print("  - Git clone:    git -C <repo> pull --ff-only && python3 <repo>/install.py  (add --copy only if all targets use copy mode)")
         return 0
 
     branch = git_run(git_root, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() or "HEAD"
@@ -1097,6 +1197,11 @@ def main(argv: list[str] | None = None) -> int:
     p_wire.add_argument("--skip-claude", action="store_true", help="Skip creating .claude/skills links.")
     p_wire.add_argument("--skip-agents-md", action="store_true", help="Skip creating/updating AGENTS.md.")
     p_wire.add_argument("--skip-index", action="store_true", help="Skip generating/refreshing .agents/INDEX.md.")
+    p_wire.add_argument(
+        "--opencode",
+        action="store_true",
+        help="Opt-in: install repo-local OpenCode slash command (.opencode/commands/project-memory.md); skills stay native in .agents/skills/.",
+    )
     p_wire.add_argument("--trust-hermes", action="store_true", help="Explicitly run 'hermes skills trust <repo>'.")
     p_wire.add_argument(
         "--hooks",
@@ -1197,6 +1302,7 @@ def main(argv: list[str] | None = None) -> int:
         copy_mode=args.copy,
         hooks=args.hooks,
         skip_index=args.skip_index,
+        opencode_cmd=args.opencode,
     )
 
 

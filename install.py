@@ -20,7 +20,6 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from _links import (  # noqa: E402
-    COPY_IGNORE,
     create_dir_link,
     create_file_link_or_copy,
     dir_matches_source,
@@ -28,6 +27,7 @@ from _links import (  # noqa: E402
     hermes_home_dir,
     is_dangling_link,
     is_link_or_junction,
+    is_managed_opencode_command,
     link_matches_target,
     opencode_config_dir,
     portable_copy_reason,
@@ -62,7 +62,7 @@ def detect_targets(home: Path) -> list[str]:
         targets.append("claude")
     if os.environ.get("HERMES_HOME", "").strip() or hermes_home_dir(home).is_dir():
         targets.append("hermes")
-    if os.environ.get("OPENCODE_CONFIG_DIR", "").strip() or (home / ".config" / "opencode").is_dir() or shutil.which("opencode"):
+    if os.environ.get("OPENCODE_CONFIG_DIR", "").strip() or opencode_config_dir(home).is_dir() or shutil.which("opencode"):
         targets.append("opencode")
     targets.append("agents")
     return targets
@@ -129,17 +129,30 @@ def handle_opencode_command(home: Path, args: argparse.Namespace) -> int:
                 return 0
             print(f"OK       [opencode:cmd] already installed: {cmd_dest}")
             return 0
-        if args.force and cmd_dest.is_file():
+        if not cmd_dest.is_file():
+            print(
+                f"ERROR    [opencode:cmd] {cmd_dest} exists and is not a file (refusing to overwrite)",
+                file=sys.stderr,
+            )
+            return 1
+        managed_cmd = is_managed_opencode_command(cmd_dest)
+        if args.force or (args.copy and managed_cmd):
             if args.dry_run:
                 print(f"[dry-run] overwrite {cmd_dest} <- {OPENCODE_CMD_SRC}")
                 return 0
             shutil.copy2(OPENCODE_CMD_SRC, cmd_dest)
             print(f"UPDATED  [opencode:cmd] {cmd_dest} <- {OPENCODE_CMD_SRC}")
             return 0
-        print(
-            f"ERROR    [opencode:cmd] {cmd_dest} exists with different content (pass --force to overwrite)",
-            file=sys.stderr,
-        )
+        if managed_cmd:
+            print(
+                f"ERROR    [opencode:cmd] {cmd_dest} is a stale copy (re-run with --copy or --force to update)",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"ERROR    [opencode:cmd] {cmd_dest} exists with different content (pass --force to overwrite)",
+                file=sys.stderr,
+            )
         return 1
 
     if args.dry_run:
@@ -225,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="With --uninstall, also remove standalone copied project-memory directories.",
+        help="Overwrite stale/customized installs (or remove copied skills/commands with --uninstall).",
     )
     parser.add_argument(
         "--version",
@@ -327,11 +340,7 @@ def main(argv: list[str] | None = None) -> int:
                                 print(f"ERROR    [{name}] {exc} (retry with --copy)", file=sys.stderr)
                                 status = 1
                             else:
-                                label = (
-                                    f"COPIED ({reason or 'portable'} fallback)"
-                                    if mode == "copy"
-                                    else f"LINKED ({mode})"
-                                )
+                                label = "COPIED (portable fallback)" if mode == "copy" else f"LINKED ({mode})"
                                 print(f"{label:8s} [{name}] {dest} -> {SRC_DIR} (replaced copy)")
                 elif dir_matches_source(dest, SRC_DIR):
                     print(f"OK       [{name}] already installed (copy): {dest}")
@@ -357,8 +366,7 @@ def main(argv: list[str] | None = None) -> int:
             mode = "copy" if use_copy else "link"
             print(f"[dry-run] {mode} {SRC_DIR} -> {dest}")
         elif use_copy:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(SRC_DIR, dest, ignore=COPY_IGNORE)
+            sync_dir_copy(dest, SRC_DIR)
             print(f"COPIED   [{name}] {dest} <- {SRC_DIR}")
         else:
             reason = portable_copy_reason(dest, SRC_DIR)

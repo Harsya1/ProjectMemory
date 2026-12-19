@@ -35,6 +35,7 @@ from _links import (  # noqa: E402
     is_unc_path,
     legacy_windows_hermes_home,
     link_matches_target,
+    opencode_config_dir,
     remove_link_safely,
 )
 import pm  # noqa: E402
@@ -47,6 +48,8 @@ def make_home_env(home: Path | None, extra: dict[str, str] | None = None) -> dic
         env["USERPROFILE"] = str(home)
         env["LOCALAPPDATA"] = str(home / "AppData" / "Local")
         env.pop("HERMES_HOME", None)
+        env.pop("XDG_CONFIG_HOME", None)
+        env.pop("OPENCODE_CONFIG_DIR", None)
     if extra:
         env.update(extra)
     return env
@@ -366,6 +369,7 @@ class TestValidator(unittest.TestCase):
                 "    tags: [skills, memory]\n"
                 "---\n\n"
                 "Docs: https://example.com/a/b, block `//` redirects, CommonMark `` `code` ``.\n"
+                "Multiple spans: `` `a` `` and `` `b` `` and ``foo`bar``.\n"
                 "```ts\n// comment inside fence\nconst x = '';\n```\n",
                 encoding="utf-8",
             )
@@ -386,6 +390,19 @@ class TestValidator(unittest.TestCase):
             self.assertIn("empty path segment '//'", bad.stderr)
             self.assertIn("empty inline backticks", bad.stderr)
             self.assertIn("empty Skill '' banner", bad.stderr)
+
+            # Two stripped placeholders or mixed valid CommonMark + stripped placeholder on one line MUST fail
+            for bad_line in (
+                "Run `` or `` to deploy.\n",
+                "Use `` `code` `` with `` flag.\n",
+            ):
+                f.write_text(
+                    "---\nname: placeholder-check\ndescription: Use when testing placeholders.\n---\n" + bad_line,
+                    encoding="utf-8",
+                )
+                bad_multi = run_validator("--strict-hermes", str(f))
+                self.assertEqual(bad_multi.returncode, 1, msg=bad_line)
+                self.assertIn("empty inline backticks", bad_multi.stderr, msg=bad_line)
 
     def test_warns_on_oversized_body_incident_log_and_references_sprawl(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -679,6 +696,110 @@ class TestInstaller(unittest.TestCase):
             conflict = run_installer(home, "--target", "antigravity", "--copy", "--link")
             self.assertNotEqual(conflict.returncode, 0)
 
+    def test_opencode_xdg_config_home_detection_and_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            xdg_home = root / "xdg-cfg"
+            explicit_oc = root / "explicit-oc"
+
+            self.assertEqual(opencode_config_dir(home, environ={}), home / ".config" / "opencode")
+            self.assertEqual(
+                opencode_config_dir(home, environ={"XDG_CONFIG_HOME": str(xdg_home)}),
+                xdg_home / "opencode",
+            )
+            self.assertEqual(
+                opencode_config_dir(
+                    home,
+                    environ={"XDG_CONFIG_HOME": str(xdg_home), "OPENCODE_CONFIG_DIR": str(explicit_oc)},
+                ),
+                explicit_oc,
+            )
+
+            # Auto-detect installs into $XDG_CONFIG_HOME/opencode when that dir exists
+            (xdg_home / "opencode").mkdir(parents=True)
+            env = {"XDG_CONFIG_HOME": str(xdg_home)}
+            res = run_installer(home, extra_env=env)
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertTrue((xdg_home / "opencode" / "skills" / "project-memory" / "SKILL.md").is_file())
+            self.assertTrue((xdg_home / "opencode" / "commands" / "project-memory.md").is_file())
+
+            # Doctor also resolves $XDG_CONFIG_HOME/opencode cleanly
+            doc = run_pm("doctor", home=home, extra_env=env)
+            self.assertEqual(doc.returncode, 0, msg=doc.stdout + doc.stderr)
+            self.assertIn("[opencode] slash command installed", doc.stdout)
+
+    def test_opencode_copy_refreshes_managed_command_but_protects_customized(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            oc_dir = root / "oc-cfg"
+            env = {"OPENCODE_CONFIG_DIR": str(oc_dir)}
+
+            first = run_installer(home, "--target", "opencode", "--copy", extra_env=env)
+            self.assertEqual(first.returncode, 0, msg=first.stderr)
+            cmd_dest = oc_dir / "commands" / "project-memory.md"
+            self.assertTrue(cmd_dest.is_file())
+
+            # Simulate older managed forwarder (different description only)
+            older_managed = (
+                "---\n"
+                "description: Manage project memory skills (old list)\n"
+                "---\n\n"
+                "Load and strictly follow the `project-memory` skill to handle this request.\n\n"
+                "Arguments: $ARGUMENTS\n\n"
+                "If no arguments were provided, default to `/project-memory save`.\n"
+            )
+            cmd_dest.write_text(older_managed, encoding="utf-8")
+
+            plain = run_installer(home, "--target", "opencode", extra_env=env)
+            self.assertEqual(plain.returncode, 1)
+            self.assertIn("stale copy", plain.stderr)
+
+            refreshed = run_installer(home, "--target", "opencode", "--copy", extra_env=env)
+            self.assertEqual(refreshed.returncode, 0, msg=refreshed.stderr)
+            self.assertIn("UPDATED  [opencode:cmd]", refreshed.stdout)
+            self.assertTrue(file_matches_source(cmd_dest, SKILL_DIR / "assets" / "opencode-command.md"))
+
+            # User adds model/agent override in frontmatter -> treated as customized, protected from --copy
+            customized = (
+                "---\n"
+                "description: Manage project memory skills\n"
+                "model: anthropic/claude-sonnet-5-5\n"
+                "---\n\n"
+                "Load and strictly follow the `project-memory` skill to handle this request.\n\n"
+                "Arguments: $ARGUMENTS\n\n"
+                "If no arguments were provided, default to `/project-memory save`.\n"
+            )
+            cmd_dest.write_text(customized, encoding="utf-8")
+
+            blocked = run_installer(home, "--target", "opencode", "--copy", extra_env=env)
+            self.assertEqual(blocked.returncode, 1)
+            self.assertIn("pass --force to overwrite", blocked.stderr)
+            self.assertIn("model: anthropic/claude-sonnet-5-5", cmd_dest.read_text(encoding="utf-8"))
+
+            forced = run_installer(home, "--target", "opencode", "--copy", "--force", extra_env=env)
+            self.assertEqual(forced.returncode, 0, msg=forced.stderr)
+            self.assertIn("UPDATED  [opencode:cmd]", forced.stdout)
+            self.assertTrue(file_matches_source(cmd_dest, SKILL_DIR / "assets" / "opencode-command.md"))
+
+    def test_fresh_copy_uses_atomic_staging_and_leaves_no_partial_dir_on_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root / "skills" / "project-memory"
+
+            def broken_copytree(src: Path, dst: Path, **_kwargs: object) -> None:
+                Path(dst).mkdir(parents=True, exist_ok=True)
+                (Path(dst) / "partial.txt").write_text("incomplete\n", encoding="utf-8")
+                raise OSError("simulated mid-copy failure")
+
+            with mock.patch.object(_links.shutil, "copytree", side_effect=broken_copytree):
+                with self.assertRaises(OSError):
+                    _links.sync_dir_copy(dest, SKILL_DIR)
+
+            self.assertFalse(dest.exists())
+            self.assertEqual(list(dest.parent.glob("*.pm-sync-*")), [])
+
 
 class TestPmCli(unittest.TestCase):
     def test_status_on_empty_repo_suggests_init(self) -> None:
@@ -845,6 +966,96 @@ class TestPmCli(unittest.TestCase):
             self.assertEqual(st_ok.returncode, 0, msg=st_ok.stderr)
             self.assertIn("Hermes trust: trusted", st_ok.stdout)
 
+    def test_wire_opencode_command_lifecycle_and_shadow_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            repo = root / "oc-repo"
+            skill_dir = repo / ".agents" / "skills" / "demo-flow"
+            skill_dir.mkdir(parents=True)
+            (skill_dir / "SKILL.md").write_text(
+                "---\nname: demo-flow\ndescription: Use when running demo flow.\n---\n# Demo\n",
+                encoding="utf-8",
+            )
+
+            # Default wire does NOT create .opencode/commands/project-memory.md (strictly opt-in)
+            default_w = run_pm("wire", str(repo), home=home)
+            self.assertEqual(default_w.returncode, 0, msg=default_w.stderr)
+            oc_cmd = repo / ".opencode" / "commands" / "project-memory.md"
+            self.assertFalse(oc_cmd.exists())
+
+            # --opencode --dry-run previews without writing
+            dry = run_pm("wire", str(repo), "--opencode", "--dry-run", home=home)
+            self.assertEqual(dry.returncode, 0, msg=dry.stderr)
+            self.assertIn("[dry-run] write .opencode/commands/project-memory.md", dry.stdout)
+            self.assertFalse(oc_cmd.exists())
+
+            # --opencode writes repo-local command and second run is idempotent
+            w1 = run_pm("wire", str(repo), "--opencode", home=home)
+            self.assertEqual(w1.returncode, 0, msg=w1.stderr)
+            self.assertIn("WIRED [opencode] wrote .opencode/commands/project-memory.md", w1.stdout)
+            self.assertTrue(oc_cmd.is_file())
+            self.assertIn("$ARGUMENTS", oc_cmd.read_text(encoding="utf-8"))
+
+            w2 = run_pm("wire", str(repo), "--opencode", home=home)
+            self.assertEqual(w2.returncode, 0, msg=w2.stderr)
+            self.assertIn("OK    [opencode]", w2.stdout)
+
+            st = run_pm("status", str(repo), home=home)
+            self.assertEqual(st.returncode, 0, msg=st.stderr)
+            self.assertIn("OpenCode command: installed", st.stdout)
+
+            doc = run_pm("doctor", str(repo), home=home)
+            self.assertEqual(doc.returncode, 0, msg=doc.stdout + doc.stderr)
+            self.assertIn("[PASS] Repo OpenCode command", doc.stdout)
+
+            # Stale managed command -> WARN in status/doctor, refreshed cleanly by wire --opencode
+            oc_cmd.write_text(
+                "---\ndescription: Old list\n---\n\n"
+                "Load and strictly follow the `project-memory` skill to handle this request.\n\n"
+                "Arguments: $ARGUMENTS\n",
+                encoding="utf-8",
+            )
+            st_stale = run_pm("status", str(repo), home=home)
+            self.assertEqual(st_stale.returncode, 0, msg=st_stale.stderr)
+            self.assertIn("OpenCode command: stale", st_stale.stdout)
+            self.assertIn("WARN  [opencode]", st_stale.stderr)
+
+            doc_stale = run_pm("doctor", str(repo), home=home)
+            self.assertEqual(doc_stale.returncode, 0, msg=doc_stale.stdout + doc_stale.stderr)
+            self.assertIn("[WARN] Repo OpenCode command", doc_stale.stdout)
+
+            refreshed = run_pm("wire", str(repo), "--opencode", home=home)
+            self.assertEqual(refreshed.returncode, 0, msg=refreshed.stderr)
+            self.assertIn("UPDATED [opencode]", refreshed.stdout)
+
+            # Customized command is refused by wire --opencode and reported [INFO] by doctor
+            oc_cmd.write_text("---\ndescription: Custom\nagent: plan\n---\nCustom body\n", encoding="utf-8")
+            refused = run_pm("wire", str(repo), "--opencode", home=home)
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("refusing to overwrite", refused.stderr)
+            doc_custom = run_pm("doctor", str(repo), home=home)
+            self.assertEqual(doc_custom.returncode, 0, msg=doc_custom.stdout + doc_custom.stderr)
+            self.assertIn("[INFO] Repo OpenCode command", doc_custom.stdout)
+
+            # Separate .opencode/skills/<slug> triggers shadowing WARN in status and doctor
+            shadow_dir = repo / ".opencode" / "skills" / "demo-flow"
+            shadow_dir.mkdir(parents=True)
+            (shadow_dir / "SKILL.md").write_text("---\nname: demo-flow\ndescription: Old.\n---\n# Old\n", encoding="utf-8")
+            st_shadow = run_pm("status", str(repo), home=home)
+            self.assertEqual(st_shadow.returncode, 0)
+            self.assertIn("shadows .agents/skills/demo-flow", st_shadow.stderr)
+            doc_shadow = run_pm("doctor", str(repo), home=home)
+            self.assertEqual(doc_shadow.returncode, 0)
+            self.assertIn("OpenCode shadow '.opencode/skills/demo-flow'", doc_shadow.stdout)
+
+            # Symlinking .opencode/skills/<slug> to the canonical skill clears the shadow warning
+            shutil.rmtree(shadow_dir)
+            create_dir_link(shadow_dir, skill_dir)
+            st_linked = run_pm("status", str(repo), home=home)
+            self.assertEqual(st_linked.returncode, 0)
+            self.assertNotIn("shadows .agents/skills/demo-flow", st_linked.stderr)
+
 
 class TestDoctorAndUpdate(unittest.TestCase):
     def test_doctor_healthy_on_valid_repo_and_global_links(self) -> None:
@@ -971,6 +1182,7 @@ class TestDoctorAndUpdate(unittest.TestCase):
             self.assertEqual(res.returncode, 0, msg=res.stderr)
             self.assertIn("standalone non-git copy", res.stdout)
             self.assertIn("npx skills add Harsya1/ProjectMemory", res.stdout)
+            self.assertIn("python3 <repo>/install.py  (add --copy only if all targets use copy mode)", res.stdout)
 
     def test_doctor_checks_opencode_slash_command_present_missing_and_stale(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1281,6 +1493,65 @@ class TestCrossOsAndDualBoot(unittest.TestCase):
             self.assertIn("Wrong-case skill file", doc.stdout)
             self.assertIn("Verdict: UNHEALTHY", doc.stdout)
 
+    def test_windows_junction_prefers_winapi_and_blocks_cmd_metacharacters(self) -> None:
+        import types
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_special = root / "R&D%20" / "skill-src"
+            src_special.mkdir(parents=True)
+            (src_special / "SKILL.md").write_text("---\nname: demo\ndescription: Use when testing.\n---\n", encoding="utf-8")
+            dest_special = root / "R&D%20" / "link-dest"
+
+            # 1) _winapi.CreateJunction is preferred with exact (src, dst) order and zero cmd.exe call
+            calls: list[tuple[str, str]] = []
+            fake_winapi = types.SimpleNamespace(CreateJunction=lambda s, d: calls.append((s, d)))
+            with (
+                mock.patch.dict(sys.modules, {"_winapi": fake_winapi}),
+                mock.patch.object(_links.subprocess, "run", side_effect=AssertionError("cmd.exe must not run")),
+            ):
+                mode = _links._create_windows_junction(dest_special, src_special)
+            self.assertEqual(mode, "junction")
+            self.assertEqual(calls, [(str(src_special), str(dest_special))])
+
+            # 2) Non-NTFS winerror=50 falls back cleanly to portable copy
+            def raise_not_supported(_s: str, _d: str) -> None:
+                err = OSError("not supported")
+                err.winerror = 50  # type: ignore[attr-defined]
+                raise err
+
+            fake_winapi_unsup = types.SimpleNamespace(CreateJunction=raise_not_supported)
+            dest_copy = root / "exfat-dest"
+            with mock.patch.dict(sys.modules, {"_winapi": fake_winapi_unsup}):
+                mode_copy = _links._create_windows_junction(dest_copy, src_special)
+            self.assertEqual(mode_copy, "copy")
+            self.assertTrue((dest_copy / "SKILL.md").is_file())
+
+            # 3) Without _winapi: unsafe shell metacharacters are refused without invoking cmd.exe
+            with (
+                mock.patch.dict(sys.modules, {"_winapi": None}),
+                mock.patch.object(_links.subprocess, "run", side_effect=AssertionError("cmd.exe must not run")),
+            ):
+                with self.assertRaises(OSError) as ctx:
+                    _links._create_windows_junction(dest_special, src_special)
+            self.assertIn("shell metacharacters", str(ctx.exception))
+
+            # 4) Without _winapi: safe paths use cmd /d /c mklink /J
+            safe_src = root / "safe_src"
+            safe_src.mkdir()
+            safe_dest = root / "safe_dest"
+            ok_proc = subprocess.CompletedProcess(["cmd"], 0, stdout="", stderr="")
+            with (
+                mock.patch.dict(sys.modules, {"_winapi": None}),
+                mock.patch.object(_links.subprocess, "run", return_value=ok_proc) as run_mock,
+            ):
+                mode_cmd = _links._create_windows_junction(safe_dest, safe_src)
+            self.assertEqual(mode_cmd, "junction")
+            self.assertEqual(
+                run_mock.call_args[0][0],
+                ["cmd", "/d", "/c", "mklink", "/J", str(safe_dest), str(safe_src)],
+            )
+
 
 class TestDriftAndHooks(unittest.TestCase):
     def _git(self, cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -1540,6 +1811,128 @@ class TestDriftAndHooks(unittest.TestCase):
             two = json.loads(run_pm("drift", str(repo), "--json").stdout)
             self.assertTrue(two["needs_review"])
             self.assertEqual(two["changed_since_mark"], ["src/a.py", "src/b.py"])
+
+    def test_drift_ignores_opencode_meta_dir_live_and_ci(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "oc-drift-repo"
+            self._init_repo(repo)
+            skill = repo / ".agents" / "skills" / "demo-flow"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text(
+                "---\nname: demo-flow\ndescription: Use when running demo flow.\n---\n# Demo\n",
+                encoding="utf-8",
+            )
+            self._git(repo, "add", ".agents/skills/demo-flow/SKILL.md")
+            self._git(repo, "commit", "-m", "add canonical skill")
+
+            # Editing 2 files under .opencode/ must NOT count as live source drift
+            (repo / ".opencode" / "commands").mkdir(parents=True)
+            (repo / ".opencode" / "skills" / "legacy").mkdir(parents=True)
+            (repo / ".opencode" / "commands" / "project-memory.md").write_text("---\ndescription: cmd\n---\n", encoding="utf-8")
+            (repo / ".opencode" / "skills" / "legacy" / "SKILL.md").write_text("# Legacy\n", encoding="utf-8")
+            live = json.loads(run_pm("drift", str(repo), "--json").stdout)
+            self.assertFalse(live["needs_review"])
+            self.assertEqual(live["dirty_source_files"], [])
+
+            # Committing .opencode/ changes must NOT trigger CI source drift either
+            self._git(repo, "add", ".opencode")
+            self._git(repo, "commit", "-m", "add opencode command and skill")
+            ci = json.loads(run_pm("drift", str(repo), "--ci", "--json").stdout)
+            self.assertFalse(ci["needs_review"])
+            self.assertEqual(ci["source_commits"], [])
+
+    def test_drift_live_baseline_advances_on_skill_commit_and_handles_branch_switch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "baseline-repo"
+            self._init_repo(repo)
+            self.assertEqual(run_pm("drift", str(repo), "--mark").returncode, 0)
+
+            # Edit 2 source files + update skill -> hook suppresses -> commit all together
+            (repo / "src" / "a.py").write_text("a = 2\n", encoding="utf-8")
+            (repo / "src" / "b.py").write_text("b = 2\n", encoding="utf-8")
+            skill = repo / ".agents" / "skills" / "demo-flow"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text(
+                "---\nname: demo-flow\ndescription: Use when running demo flow.\n---\n# Demo\n",
+                encoding="utf-8",
+            )
+            hook_out = json.loads(
+                run_pm("hook", stdin_text=json.dumps({"stop_hook_active": False, "cwd": str(repo)})).stdout
+            )
+            self.assertEqual(hook_out, {})
+            self._git(repo, "add", ".")
+            self._git(repo, "commit", "-m", "feat + update skill")
+
+            # Clean tree immediately after skill commit must NOT trigger stale drift
+            after_skill = json.loads(run_pm("drift", str(repo), "--json").stdout)
+            self.assertFalse(after_skill["needs_review"])
+            self.assertEqual(after_skill["source_commits"], [])
+
+            # 1 commit after skill -> mark -> 1 more commit stays below threshold (keeps newer mark)
+            (repo / "src" / "a.py").write_text("a = 3\n", encoding="utf-8")
+            self._git(repo, "add", "src/a.py")
+            self._git(repo, "commit", "-m", "commit c")
+            self.assertEqual(run_pm("drift", str(repo), "--mark").returncode, 0)
+
+            (repo / "src" / "b.py").write_text("b = 3\n", encoding="utf-8")
+            self._git(repo, "add", "src/b.py")
+            self._git(repo, "commit", "-m", "commit d")
+            after_one = json.loads(run_pm("drift", str(repo), "--json").stdout)
+            self.assertFalse(after_one["needs_review"])
+            self.assertEqual(len(after_one["source_commits"]), 1)
+
+            # Switching to a diverged branch where marked_head is not an ancestor avoids cross-branch drift
+            self._git(repo, "checkout", "-b", "feature-branch", "HEAD~2")
+            (repo / "src" / "a.py").write_text("a = 99\n", encoding="utf-8")
+            self._git(repo, "add", "src/a.py")
+            self._git(repo, "commit", "-m", "single feature commit")
+            diverged = json.loads(run_pm("drift", str(repo), "--json").stdout)
+            self.assertFalse(diverged["needs_review"])
+            self.assertEqual(len(diverged["source_commits"]), 1)
+
+    def test_drift_handles_non_ascii_and_arrow_filenames_live_and_ci(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "utf8-drift-repo"
+            self._init_repo(repo)
+            (repo / "src" / "caf\u00e9.py").write_text("x = 1\n", encoding="utf-8")
+            (repo / "src" / "old name.py").write_text("y = 1\n", encoding="utf-8")
+            skill = repo / ".agents" / "skills" / "demo-flow"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text(
+                "---\nname: demo-flow\ndescription: Use when running demo flow.\n---\n# Demo\n",
+                encoding="utf-8",
+            )
+            self._git(repo, "add", ".")
+            self._git(repo, "commit", "-m", "add utf8 files and skill")
+
+            # Modify UTF-8 file, rename to filename containing ' -> ', and add untracked CJK file
+            (repo / "src" / "caf\u00e9.py").write_text("x = 2\n", encoding="utf-8")
+            self._git(repo, "mv", "src/old name.py", "src/new -> name.py")
+            (repo / "src" / "\u65e5\u672c\u8a9e.py").write_text("z = 3\n", encoding="utf-8")
+
+            live = json.loads(run_pm("drift", str(repo), "--json").stdout)
+            self.assertTrue(live["needs_review"])
+            self.assertEqual(
+                live["dirty_source_files"],
+                ["src/caf\u00e9.py", "src/new -> name.py", "src/\u65e5\u672c\u8a9e.py"],
+            )
+
+            # Mark reviewed, then edit UTF-8 file again -> content hash delta MUST detect it
+            self.assertEqual(run_pm("drift", str(repo), "--mark").returncode, 0)
+            (repo / "src" / "caf\u00e9.py").write_text("x = 999\n", encoding="utf-8")
+            after_edit = json.loads(run_pm("drift", str(repo), "--threshold", "1", "--json").stdout)
+            self.assertTrue(after_edit["needs_review"])
+            self.assertEqual(after_edit["changed_since_mark"], ["src/caf\u00e9.py"])
+
+            # Commit UTF-8 / arrow changes and verify CI mode parses -z diff cleanly
+            self._git(repo, "add", ".")
+            self._git(repo, "commit", "-m", "update utf8 and arrow files")
+            ci = json.loads(run_pm("drift", str(repo), "--ci", "--json").stdout)
+            self.assertTrue(ci["needs_review"])
+            self.assertEqual(
+                ci["changed_source_files"],
+                ["src/caf\u00e9.py", "src/new -> name.py", "src/\u65e5\u672c\u8a9e.py"],
+            )
 
     def test_wire_hooks_non_destructive_merge_idempotent_dry_run_and_refuses_corrupt_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

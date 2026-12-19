@@ -99,7 +99,7 @@ Invoke as `/project-memory <subcommand>` in Antigravity, Claude Code, Hermes, Op
 | **`save [topic]`** *(default)* | Extract or patch a procedural workflow playbook from real code | `.agents/skills/<topic-slug>/SKILL.md` + diff |
 | **`audit [skill]`** | Verify existing skills against disk, fix drift, and prune stale traps | `patched` or `up to date` banner + diff |
 | **`status`** | Read-only inventory, strict validation, index freshness, and trigger/link status | Repo skill health report |
-| **`wire`** | Link `.claude/skills/`, refresh `.agents/INDEX.md`, wire `AGENTS.md` (+ `@AGENTS.md` in existing `CLAUDE.md`), and opt-in `--hooks` | Wired repo plumbing (`--dry-run` first) |
+| **`wire`** | Link `.claude/skills/`, refresh `.agents/INDEX.md`, wire `AGENTS.md` (+ `@AGENTS.md` in existing `CLAUDE.md`), and opt-in `--opencode` / `--hooks` | Wired repo plumbing (`--dry-run` first) |
 
 > **Maintenance & CLI helpers:** `/project-memory doctor` (`pm.py doctor`) and `/project-memory update` (`pm.py update --check`) handle self-diagnostics and safe git fast-forward updates. Internal `fast.py` (`index`, `check`, `outline`, `section`, `init-scan`) and `pm.py drift` scripts are called automatically by the workflow or CI.
 
@@ -119,7 +119,7 @@ python3 skills/project-memory/scripts/fast.py init-scan . [--json]
 # Repo plumbing & diagnostics (pm.py)
 python3 skills/project-memory/scripts/pm.py status .
 python3 skills/project-memory/scripts/pm.py wire . --dry-run
-python3 skills/project-memory/scripts/pm.py wire . [--copy] [--skip-index] [--hooks [antigravity,claude]] [--trust-hermes]
+python3 skills/project-memory/scripts/pm.py wire . [--copy] [--skip-index] [--opencode] [--hooks [antigravity,claude]] [--trust-hermes]
 python3 skills/project-memory/scripts/pm.py drift . [--mark] [--ci] [--fail-on-drift] [--json]
 python3 skills/project-memory/scripts/pm.py doctor .
 python3 skills/project-memory/scripts/pm.py update [--check] [--branch v1]
@@ -139,6 +139,8 @@ python3 skills/project-memory/scripts/validate.py --strict-hermes <path-to-skill
 ```bash
 npx skills add Harsya1/ProjectMemory
 ```
+
+> **OpenCode `/` slash command:** `npx skills add` installs `SKILL.md` only (OpenCode still loads the skill natively from `.agents/skills/` or `~/.agents/skills/`). To also register the `/project-memory` slash command in OpenCode, use Option B (`python3 install.py --target opencode` for global `commands/project-memory.md`) or opt-in repo-local wiring (`pm.py wire --opencode` for `.opencode/commands/project-memory.md`).
 
 ### Option B — Git Clone (Zero Node.js, Multi-Harness Links)
 
@@ -163,7 +165,7 @@ python install.py        # uses NTFS Directory Junction (no Admin required; anti
 
 > **Antigravity sandbox & boundary safety:** `install.py` installs `antigravity` (`~/.gemini/config/skills/project-memory`) as a **standalone copy by default** so cross-repo symlinks do not trigger `read_file` or workspace-sandbox blocks in other repositories. Re-run `./install.sh` (or `python3 install.py`) after `git pull` to refresh copies, or pass `--link` to force a live symlink during local meta-skill development.
 >
-> **Boundary:** `install.py` manages **machine-level** global harness links/copies (`~/.gemini`, `~/.claude`, `~/.hermes`, `~/.config/opencode`, `~/.agents`). `pm.py wire` manages **repo-level** plumbing (`.claude/skills/<slug>`, `.agents/INDEX.md`, `AGENTS.md`, hooks, Hermes project trust). `install.py --uninstall` never touches target-repo files.
+> **Boundary:** `install.py` manages **machine-level** global harness links/copies (`~/.gemini`, `~/.claude`, `~/.hermes`, `~/.config/opencode` / `$XDG_CONFIG_HOME/opencode`, `~/.agents`). `pm.py wire` manages **repo-level** plumbing (`.claude/skills/<slug>`, `.agents/INDEX.md`, `AGENTS.md`, opt-in `.opencode/commands/project-memory.md`, hooks, Hermes project trust). `install.py --uninstall` never touches target-repo files.
 
 <details>
 <summary><strong>Installer options &amp; WSL repo + Windows OpenCode setup</strong></summary>
@@ -175,9 +177,9 @@ Options supported by both `install.py` and `./install.sh`:
 ```bash
 python3 install.py --target antigravity,claude,hermes,opencode,agents
 python3 install.py --all
-python3 install.py --copy              # standalone copy for all targets (converts existing repo links in place)
+python3 install.py --copy              # standalone copy for all targets (converts existing repo links & updates managed copies)
 python3 install.py --link              # force symlink/junction mode (including antigravity)
-python3 install.py --uninstall         # safely removes repo links (--force also removes copied skills)
+python3 install.py --uninstall         # safely removes repo links (--force also removes copied skills / customized commands)
 python3 install.py --version
 ```
 
@@ -196,7 +198,7 @@ python \\wsl.localhost\Ubuntu\home\<user>\projects\ProjectMemory\install.py --ta
 | **Antigravity / Gemini CLI** | `~/.gemini/config/skills/` | `.agents/skills/` |
 | **Claude Code** | `~/.claude/skills/` | `.claude/skills/` *(symlink/copy via `pm.py wire`)* |
 | **Hermes Agent** | `~/.hermes/skills/` *(POSIX)* · `%LOCALAPPDATA%\hermes\skills\` *(Windows / `$HERMES_HOME`)* | `.agents/skills/` *(requires `.git` + per-OS `hermes skills trust`)* |
-| **OpenCode** | `~/.config/opencode/skills/` + `commands/project-memory.md` (`/`) | `.agents/skills/` |
+| **OpenCode** | `~/.config/opencode/skills/` *(or `$XDG_CONFIG_HOME/opencode/`, `$OPENCODE_CONFIG_DIR`)* + `commands/project-memory.md` (`/`) | `.agents/skills/` *(native; optional `.opencode/commands/project-memory.md` via `pm.py wire --opencode`; `.opencode/skills/` checked for shadowing)* |
 | **Codex / Cursor** | `~/.agents/skills/` | `.agents/skills/` |
 
 ---

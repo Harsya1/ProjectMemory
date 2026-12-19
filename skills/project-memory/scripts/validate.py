@@ -178,6 +178,18 @@ def looks_like_git_sha(token: str) -> bool:
     return any(c.isdigit() for c in token) and any(c in "abcdefABCDEF" for c in token)
 
 
+def _has_empty_backticks(line: str) -> bool:
+    """Detect empty `` placeholders while allowing valid CommonMark `` `code` `` spans."""
+    spans = [m.span() for m in EMPTY_BACKTICKS_RE.finditer(line)]
+    i = 0
+    while i < len(spans):
+        if i + 1 < len(spans) and "`" in line[spans[i][1] : spans[i + 1][0]]:
+            i += 2
+            continue
+        return True
+    return False
+
+
 def validate_skill(path: Path, strict_hermes: bool = False) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -270,7 +282,7 @@ def validate_skill(path: Path, strict_hermes: bool = False) -> tuple[list[str], 
         line_no_urls = URL_RE.sub("", line)
         if EMPTY_PATH_SEG_RE.search(line_no_urls):
             errors.append(f"Line {lineno}: empty path segment '//' detected (possible stripped <placeholder>).")
-        if len(EMPTY_BACKTICKS_RE.findall(line)) == 1:
+        if _has_empty_backticks(line):
             errors.append(f"Line {lineno}: empty inline backticks detected (possible stripped <placeholder>).")
         if EMPTY_BANNER_RE.search(line):
             errors.append(f"Line {lineno}: empty Skill '' banner detected (possible stripped <placeholder>).")
