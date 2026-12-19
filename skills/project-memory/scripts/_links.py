@@ -94,12 +94,49 @@ def legacy_windows_hermes_home(
     return legacy
 
 
-def opencode_config_dir(home: Path) -> Path:
-    """Resolve OpenCode config dir matching OPENCODE_CONFIG_DIR -> ~/.config/opencode."""
-    override = os.environ.get("OPENCODE_CONFIG_DIR", "").strip()
+_MANAGED_OPENCODE_CMD_MARKER = "Load and strictly follow the `project-memory` skill to handle this request."
+
+
+def opencode_config_dir(
+    home: Path | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> Path:
+    """Resolve OpenCode config dir: OPENCODE_CONFIG_DIR -> XDG_CONFIG_HOME/opencode -> ~/.config/opencode."""
+    env = os.environ if environ is None else environ
+    resolved_home = Path.home() if home is None else home
+    override = env.get("OPENCODE_CONFIG_DIR", "").strip()
     if override:
-        return Path(os.path.expanduser(override))
-    return home / ".config" / "opencode"
+        return Path(_expand_env_and_home(override, resolved_home, env))
+    xdg = env.get("XDG_CONFIG_HOME", "").strip()
+    if xdg:
+        return Path(_expand_env_and_home(xdg, resolved_home, env)) / "opencode"
+    return resolved_home / ".config" / "opencode"
+
+
+def is_managed_opencode_command(path: Path) -> bool:
+    """Return True if path is an unmodified managed project-memory OpenCode command forwarder."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff")
+    except OSError:
+        return False
+    if not re.match(r"^---\r?\n", text):
+        return False
+    close_match = re.search(r"\r?\n---(?:\r?\n|$)", text[3:])
+    if not close_match:
+        return False
+    fm_lines = [ln.strip() for ln in text[3 : 3 + close_match.start()].splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if not fm_lines or any(not re.match(r"^description\s*:", ln) for ln in fm_lines):
+        return False
+    body_lines = [ln.strip() for ln in text[3 + close_match.end() :].splitlines() if ln.strip()]
+    return (
+        len(body_lines) <= 3
+        and bool(body_lines)
+        and body_lines[0] == _MANAGED_OPENCODE_CMD_MARKER
+        and any(ln == "Arguments: $ARGUMENTS" for ln in body_lines)
+    )
 
 
 def is_unc_path(path: Path) -> bool:

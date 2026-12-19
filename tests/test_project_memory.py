@@ -35,6 +35,7 @@ from _links import (  # noqa: E402
     is_unc_path,
     legacy_windows_hermes_home,
     link_matches_target,
+    opencode_config_dir,
     remove_link_safely,
 )
 import pm  # noqa: E402
@@ -47,6 +48,8 @@ def make_home_env(home: Path | None, extra: dict[str, str] | None = None) -> dic
         env["USERPROFILE"] = str(home)
         env["LOCALAPPDATA"] = str(home / "AppData" / "Local")
         env.pop("HERMES_HOME", None)
+        env.pop("XDG_CONFIG_HOME", None)
+        env.pop("OPENCODE_CONFIG_DIR", None)
     if extra:
         env.update(extra)
     return env
@@ -678,6 +681,93 @@ class TestInstaller(unittest.TestCase):
             # --copy and --link are mutually exclusive
             conflict = run_installer(home, "--target", "antigravity", "--copy", "--link")
             self.assertNotEqual(conflict.returncode, 0)
+
+    def test_opencode_xdg_config_home_detection_and_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            xdg_home = root / "xdg-cfg"
+            explicit_oc = root / "explicit-oc"
+
+            self.assertEqual(opencode_config_dir(home, environ={}), home / ".config" / "opencode")
+            self.assertEqual(
+                opencode_config_dir(home, environ={"XDG_CONFIG_HOME": str(xdg_home)}),
+                xdg_home / "opencode",
+            )
+            self.assertEqual(
+                opencode_config_dir(
+                    home,
+                    environ={"XDG_CONFIG_HOME": str(xdg_home), "OPENCODE_CONFIG_DIR": str(explicit_oc)},
+                ),
+                explicit_oc,
+            )
+
+            # Auto-detect installs into $XDG_CONFIG_HOME/opencode when that dir exists
+            (xdg_home / "opencode").mkdir(parents=True)
+            env = {"XDG_CONFIG_HOME": str(xdg_home)}
+            res = run_installer(home, extra_env=env)
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertTrue((xdg_home / "opencode" / "skills" / "project-memory" / "SKILL.md").is_file())
+            self.assertTrue((xdg_home / "opencode" / "commands" / "project-memory.md").is_file())
+
+            # Doctor also resolves $XDG_CONFIG_HOME/opencode cleanly
+            doc = run_pm("doctor", home=home, extra_env=env)
+            self.assertEqual(doc.returncode, 0, msg=doc.stdout + doc.stderr)
+            self.assertIn("[opencode] slash command installed", doc.stdout)
+
+    def test_opencode_copy_refreshes_managed_command_but_protects_customized(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            oc_dir = root / "oc-cfg"
+            env = {"OPENCODE_CONFIG_DIR": str(oc_dir)}
+
+            first = run_installer(home, "--target", "opencode", "--copy", extra_env=env)
+            self.assertEqual(first.returncode, 0, msg=first.stderr)
+            cmd_dest = oc_dir / "commands" / "project-memory.md"
+            self.assertTrue(cmd_dest.is_file())
+
+            # Simulate older managed forwarder (different description only)
+            older_managed = (
+                "---\n"
+                "description: Manage project memory skills (old list)\n"
+                "---\n\n"
+                "Load and strictly follow the `project-memory` skill to handle this request.\n\n"
+                "Arguments: $ARGUMENTS\n\n"
+                "If no arguments were provided, default to `/project-memory save`.\n"
+            )
+            cmd_dest.write_text(older_managed, encoding="utf-8")
+
+            plain = run_installer(home, "--target", "opencode", extra_env=env)
+            self.assertEqual(plain.returncode, 1)
+            self.assertIn("stale copy", plain.stderr)
+
+            refreshed = run_installer(home, "--target", "opencode", "--copy", extra_env=env)
+            self.assertEqual(refreshed.returncode, 0, msg=refreshed.stderr)
+            self.assertIn("UPDATED  [opencode:cmd]", refreshed.stdout)
+            self.assertTrue(file_matches_source(cmd_dest, SKILL_DIR / "assets" / "opencode-command.md"))
+
+            # User adds model/agent override in frontmatter -> treated as customized, protected from --copy
+            customized = (
+                "---\n"
+                "description: Manage project memory skills\n"
+                "model: anthropic/claude-sonnet-5-5\n"
+                "---\n\n"
+                "Load and strictly follow the `project-memory` skill to handle this request.\n\n"
+                "Arguments: $ARGUMENTS\n\n"
+                "If no arguments were provided, default to `/project-memory save`.\n"
+            )
+            cmd_dest.write_text(customized, encoding="utf-8")
+
+            blocked = run_installer(home, "--target", "opencode", "--copy", extra_env=env)
+            self.assertEqual(blocked.returncode, 1)
+            self.assertIn("pass --force to overwrite", blocked.stderr)
+            self.assertIn("model: anthropic/claude-sonnet-5-5", cmd_dest.read_text(encoding="utf-8"))
+
+            forced = run_installer(home, "--target", "opencode", "--copy", "--force", extra_env=env)
+            self.assertEqual(forced.returncode, 0, msg=forced.stderr)
+            self.assertIn("UPDATED  [opencode:cmd]", forced.stdout)
+            self.assertTrue(file_matches_source(cmd_dest, SKILL_DIR / "assets" / "opencode-command.md"))
 
 
 class TestPmCli(unittest.TestCase):

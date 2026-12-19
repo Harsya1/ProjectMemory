@@ -28,6 +28,7 @@ from _links import (  # noqa: E402
     hermes_home_dir,
     is_dangling_link,
     is_link_or_junction,
+    is_managed_opencode_command,
     link_matches_target,
     opencode_config_dir,
     portable_copy_reason,
@@ -62,7 +63,7 @@ def detect_targets(home: Path) -> list[str]:
         targets.append("claude")
     if os.environ.get("HERMES_HOME", "").strip() or hermes_home_dir(home).is_dir():
         targets.append("hermes")
-    if os.environ.get("OPENCODE_CONFIG_DIR", "").strip() or (home / ".config" / "opencode").is_dir() or shutil.which("opencode"):
+    if os.environ.get("OPENCODE_CONFIG_DIR", "").strip() or opencode_config_dir(home).is_dir() or shutil.which("opencode"):
         targets.append("opencode")
     targets.append("agents")
     return targets
@@ -129,17 +130,30 @@ def handle_opencode_command(home: Path, args: argparse.Namespace) -> int:
                 return 0
             print(f"OK       [opencode:cmd] already installed: {cmd_dest}")
             return 0
-        if args.force and cmd_dest.is_file():
+        if not cmd_dest.is_file():
+            print(
+                f"ERROR    [opencode:cmd] {cmd_dest} exists and is not a file (refusing to overwrite)",
+                file=sys.stderr,
+            )
+            return 1
+        managed_cmd = is_managed_opencode_command(cmd_dest)
+        if args.force or (args.copy and managed_cmd):
             if args.dry_run:
                 print(f"[dry-run] overwrite {cmd_dest} <- {OPENCODE_CMD_SRC}")
                 return 0
             shutil.copy2(OPENCODE_CMD_SRC, cmd_dest)
             print(f"UPDATED  [opencode:cmd] {cmd_dest} <- {OPENCODE_CMD_SRC}")
             return 0
-        print(
-            f"ERROR    [opencode:cmd] {cmd_dest} exists with different content (pass --force to overwrite)",
-            file=sys.stderr,
-        )
+        if managed_cmd:
+            print(
+                f"ERROR    [opencode:cmd] {cmd_dest} is a stale copy (re-run with --copy or --force to update)",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"ERROR    [opencode:cmd] {cmd_dest} exists with different content (pass --force to overwrite)",
+                file=sys.stderr,
+            )
         return 1
 
     if args.dry_run:
@@ -225,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--force",
         action="store_true",
-        help="With --uninstall, also remove standalone copied project-memory directories.",
+        help="Overwrite stale/customized installs (or remove copied skills/commands with --uninstall).",
     )
     parser.add_argument(
         "--version",
