@@ -369,6 +369,7 @@ class TestValidator(unittest.TestCase):
                 "    tags: [skills, memory]\n"
                 "---\n\n"
                 "Docs: https://example.com/a/b, block `//` redirects, CommonMark `` `code` ``.\n"
+                "Multiple spans: `` `a` `` and `` `b` `` and ``foo`bar``.\n"
                 "```ts\n// comment inside fence\nconst x = '';\n```\n",
                 encoding="utf-8",
             )
@@ -389,6 +390,19 @@ class TestValidator(unittest.TestCase):
             self.assertIn("empty path segment '//'", bad.stderr)
             self.assertIn("empty inline backticks", bad.stderr)
             self.assertIn("empty Skill '' banner", bad.stderr)
+
+            # Two stripped placeholders or mixed valid CommonMark + stripped placeholder on one line MUST fail
+            for bad_line in (
+                "Run `` or `` to deploy.\n",
+                "Use `` `code` `` with `` flag.\n",
+            ):
+                f.write_text(
+                    "---\nname: placeholder-check\ndescription: Use when testing placeholders.\n---\n" + bad_line,
+                    encoding="utf-8",
+                )
+                bad_multi = run_validator("--strict-hermes", str(f))
+                self.assertEqual(bad_multi.returncode, 1, msg=bad_line)
+                self.assertIn("empty inline backticks", bad_multi.stderr, msg=bad_line)
 
     def test_warns_on_oversized_body_incident_log_and_references_sprawl(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
