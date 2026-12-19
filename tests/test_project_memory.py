@@ -1907,14 +1907,16 @@ class TestDriftAndHooks(unittest.TestCase):
 
             # Modify UTF-8 file, rename to filename containing ' -> ', and add untracked CJK file
             (repo / "src" / "caf\u00e9.py").write_text("x = 2\n", encoding="utf-8")
-            self._git(repo, "mv", "src/old name.py", "src/new -> name.py")
+            # Windows forbids '>' in filenames, so the arrow variant is POSIX-only
+            renamed = "src/new name.py" if os.name == "nt" else "src/new -> name.py"
+            self._git(repo, "mv", "src/old name.py", renamed)
             (repo / "src" / "\u65e5\u672c\u8a9e.py").write_text("z = 3\n", encoding="utf-8")
 
             live = json.loads(run_pm("drift", str(repo), "--json").stdout)
             self.assertTrue(live["needs_review"])
             self.assertEqual(
                 live["dirty_source_files"],
-                ["src/caf\u00e9.py", "src/new -> name.py", "src/\u65e5\u672c\u8a9e.py"],
+                ["src/caf\u00e9.py", renamed, "src/\u65e5\u672c\u8a9e.py"],
             )
 
             # Mark reviewed, then edit UTF-8 file again -> content hash delta MUST detect it
@@ -1931,7 +1933,7 @@ class TestDriftAndHooks(unittest.TestCase):
             self.assertTrue(ci["needs_review"])
             self.assertEqual(
                 ci["changed_source_files"],
-                ["src/caf\u00e9.py", "src/new -> name.py", "src/\u65e5\u672c\u8a9e.py"],
+                ["src/caf\u00e9.py", renamed, "src/\u65e5\u672c\u8a9e.py"],
             )
 
     def test_wire_hooks_non_destructive_merge_idempotent_dry_run_and_refuses_corrupt_json(self) -> None:
