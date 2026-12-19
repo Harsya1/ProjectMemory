@@ -1182,6 +1182,7 @@ class TestDoctorAndUpdate(unittest.TestCase):
             self.assertEqual(res.returncode, 0, msg=res.stderr)
             self.assertIn("standalone non-git copy", res.stdout)
             self.assertIn("npx skills add Harsya1/ProjectMemory", res.stdout)
+            self.assertIn("python3 <repo>/install.py  (add --copy only if all targets use copy mode)", res.stdout)
 
     def test_doctor_checks_opencode_slash_command_present_missing_and_stale(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

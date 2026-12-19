@@ -1104,7 +1104,7 @@ def cmd_update(check_only: bool, branch_override: str | None) -> int:
         print("Upgrade using the method you installed with:")
         print("  - npx skills:   npx skills add Harsya1/ProjectMemory")
         print("  - Hermes CLI:   hermes skills update")
-        print("  - Git clone:    git -C <repo> pull --ff-only && python3 <repo>/install.py --copy")
+        print("  - Git clone:    git -C <repo> pull --ff-only && python3 <repo>/install.py  (add --copy only if all targets use copy mode)")
         return 0
 
     branch = git_run(git_root, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() or "HEAD"
