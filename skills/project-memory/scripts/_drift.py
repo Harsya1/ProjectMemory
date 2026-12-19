@@ -61,9 +61,10 @@ def _remaining_timeout(deadline: float | None) -> float | None:
 def _git_run(repo: Path, args: list[str], *, deadline: float | None = None) -> subprocess.CompletedProcess[str]:
     timeout = _remaining_timeout(deadline)
     return subprocess.run(
-        ["git", "-C", str(repo), *args],
+        ["git", "-C", str(repo), "-c", "core.quotepath=false", *args],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=timeout,
     )
@@ -109,22 +110,35 @@ def _is_source_path(rel_posix: str) -> bool:
     return True
 
 
-def _parse_porcelain_line(line: str) -> tuple[str, str] | None:
-    if len(line) < 4:
-        return None
-    status = line[:2]
-    raw_path = line[3:]
-    if " -> " in raw_path:
-        raw_path = raw_path.split(" -> ", 1)[1]
-    if len(raw_path) >= 2 and raw_path[0] == '"' and raw_path[-1] == '"':
-        raw_path = raw_path[1:-1]
-    rel = raw_path.replace("\\", "/")
+def _normalize_git_relpath(raw: str) -> str:
+    rel = raw.replace("\\", "/")
     while rel.startswith("./"):
         rel = rel[2:]
-    rel = rel.rstrip("/")
-    if not rel:
-        return None
-    return status, rel
+    return rel.rstrip("/")
+
+
+def _parse_porcelain_z(raw: str) -> list[tuple[str, str, str | None]]:
+    """Parse NUL-delimited `git status --porcelain=v1 -z` output without path quoting."""
+    entries: list[tuple[str, str, str | None]] = []
+    tokens = raw.split("\0")
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if len(token) < 4:
+            i += 1
+            continue
+        status = token[:2]
+        rel = _normalize_git_relpath(token[3:])
+        orig_rel: str | None = None
+        if status[0] in ("R", "C") or status[1] in ("R", "C"):
+            if i + 1 < len(tokens):
+                orig_rel = _normalize_git_relpath(tokens[i + 1]) or None
+            i += 2
+        else:
+            i += 1
+        if rel:
+            entries.append((status, rel, orig_rel))
+    return entries
 
 
 def _is_windows() -> bool:
@@ -208,16 +222,12 @@ def _compute_tree_fingerprint(head_sha: str, file_hashes: dict[str, str]) -> str
 def _scan_working_tree(
     repo: Path, *, deadline: float | None = None
 ) -> tuple[list[str], dict[str, str], bool]:
-    porcelain = _git_run(repo, ["status", "--porcelain=v1", "-uall"], deadline=deadline)
+    porcelain = _git_run(repo, ["status", "--porcelain=v1", "-uall", "-z"], deadline=deadline)
     dirty_entries: list[tuple[str, str]] = []
     skills_touched = False
     if porcelain.returncode == 0:
-        for line in porcelain.stdout.splitlines():
-            parsed = _parse_porcelain_line(line)
-            if not parsed:
-                continue
-            st, rel = parsed
-            if _is_skills_path(rel):
+        for st, rel, orig_rel in _parse_porcelain_z(porcelain.stdout):
+            if _is_skills_path(rel) or (orig_rel is not None and _is_skills_path(orig_rel)):
                 skills_touched = True
             elif _is_source_path(rel):
                 dirty_entries.append((st, rel))
@@ -249,30 +259,64 @@ def _last_skill_commit(repo: Path, *, deadline: float | None = None) -> str:
     return res.stdout.strip()
 
 
+def _is_ancestor(
+    repo: Path, ancestor_sha: str, descendant_sha: str, *, deadline: float | None = None
+) -> bool:
+    if not ancestor_sha or not descendant_sha:
+        return False
+    if ancestor_sha == descendant_sha:
+        return True
+    res = _git_run(repo, ["merge-base", "--is-ancestor", ancestor_sha, descendant_sha], deadline=deadline)
+    return res.returncode == 0
+
+
+def _resolve_live_baseline(
+    repo: Path,
+    head_sha: str,
+    marked_head: str,
+    *,
+    deadline: float | None = None,
+) -> str:
+    """Pick the most recent valid commit baseline on the current branch."""
+    if not head_sha:
+        return ""
+    if marked_head and marked_head == head_sha:
+        return head_sha
+    last_skill = _last_skill_commit(repo, deadline=deadline)
+    if not marked_head:
+        return last_skill
+    if not _is_ancestor(repo, marked_head, head_sha, deadline=deadline):
+        return last_skill
+    if last_skill and _is_ancestor(repo, marked_head, last_skill, deadline=deadline):
+        return last_skill
+    return marked_head
+
+
 def _source_commits_since(
     repo: Path,
     baseline_sha: str,
     *,
+    head_sha: str = "",
     deadline: float | None = None,
 ) -> tuple[list[str], list[str]]:
     """Return (commit_onelines, changed_source_files) between baseline_sha..HEAD excluding meta dirs."""
-    if not baseline_sha:
+    if not baseline_sha or (head_sha and baseline_sha == head_sha):
         return [], []
     verify = _git_run(repo, ["rev-parse", "--verify", f"{baseline_sha}^{{commit}}"], deadline=deadline)
     if verify.returncode != 0:
         return [], []
     diff_res = _git_run(
         repo,
-        ["diff", "--name-only", f"{baseline_sha}..HEAD", "--", ".", ":!.agents", ":!.claude", ":!.hermes", ":!.opencode"],
+        ["diff", "--name-only", "-z", f"{baseline_sha}..HEAD", "--", ".", ":!.agents", ":!.claude", ":!.hermes", ":!.opencode"],
         deadline=deadline,
     )
     if diff_res.returncode != 0:
         return [], []
     changed_files = sorted(
         {
-            line.strip().replace("\\", "/")
-            for line in diff_res.stdout.splitlines()
-            if _is_source_path(line.strip().replace("\\", "/"))
+            rel
+            for raw in diff_res.stdout.split("\0")
+            if (rel := _normalize_git_relpath(raw)) and _is_source_path(rel)
         }
     )
     if not changed_files:
@@ -315,8 +359,8 @@ def compute_drift(
     head_sha = _get_head_sha(repo, deadline=deadline)
 
     if ci_mode:
-        tracked = _git_run(repo, ["ls-files", ".agents/skills"], deadline=deadline)
-        tracked_files = [ln.strip() for ln in tracked.stdout.splitlines() if ln.strip()] if tracked.returncode == 0 else []
+        tracked = _git_run(repo, ["ls-files", "-z", ".agents/skills"], deadline=deadline)
+        tracked_files = [rel for raw in tracked.stdout.split("\0") if (rel := _normalize_git_relpath(raw))] if tracked.returncode == 0 else []
         if not tracked_files:
             return {
                 "status": "not_tracked",
@@ -340,7 +384,7 @@ def compute_drift(
                 "changed_source_files": [],
                 "message": "skills not tracked in git history; CI drift n/a",
             }
-        commits, files = _source_commits_since(repo, baseline, deadline=deadline)
+        commits, files = _source_commits_since(repo, baseline, head_sha=head_sha, deadline=deadline)
         stale = len(commits) >= threshold or len(files) >= threshold
         if not commits:
             msg = f"up to date (0 source commits since skill audit at {baseline[:7]})"
@@ -385,8 +429,10 @@ def compute_drift(
     else:
         changed_since_mark = list(dirty_files)
 
-    baseline = marked_head or _last_skill_commit(repo, deadline=deadline)
-    commits, committed_files = _source_commits_since(repo, baseline, deadline=deadline) if baseline else ([], [])
+    baseline = _resolve_live_baseline(repo, head_sha, marked_head, deadline=deadline)
+    commits, committed_files = (
+        _source_commits_since(repo, baseline, head_sha=head_sha, deadline=deadline) if baseline else ([], [])
+    )
 
     if skills_touched:
         return {

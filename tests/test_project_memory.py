@@ -1750,6 +1750,99 @@ class TestDriftAndHooks(unittest.TestCase):
             self.assertFalse(ci["needs_review"])
             self.assertEqual(ci["source_commits"], [])
 
+    def test_drift_live_baseline_advances_on_skill_commit_and_handles_branch_switch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "baseline-repo"
+            self._init_repo(repo)
+            self.assertEqual(run_pm("drift", str(repo), "--mark").returncode, 0)
+
+            # Edit 2 source files + update skill -> hook suppresses -> commit all together
+            (repo / "src" / "a.py").write_text("a = 2\n", encoding="utf-8")
+            (repo / "src" / "b.py").write_text("b = 2\n", encoding="utf-8")
+            skill = repo / ".agents" / "skills" / "demo-flow"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text(
+                "---\nname: demo-flow\ndescription: Use when running demo flow.\n---\n# Demo\n",
+                encoding="utf-8",
+            )
+            hook_out = json.loads(
+                run_pm("hook", stdin_text=json.dumps({"stop_hook_active": False, "cwd": str(repo)})).stdout
+            )
+            self.assertEqual(hook_out, {})
+            self._git(repo, "add", ".")
+            self._git(repo, "commit", "-m", "feat + update skill")
+
+            # Clean tree immediately after skill commit must NOT trigger stale drift
+            after_skill = json.loads(run_pm("drift", str(repo), "--json").stdout)
+            self.assertFalse(after_skill["needs_review"])
+            self.assertEqual(after_skill["source_commits"], [])
+
+            # 1 commit after skill -> mark -> 1 more commit stays below threshold (keeps newer mark)
+            (repo / "src" / "a.py").write_text("a = 3\n", encoding="utf-8")
+            self._git(repo, "add", "src/a.py")
+            self._git(repo, "commit", "-m", "commit c")
+            self.assertEqual(run_pm("drift", str(repo), "--mark").returncode, 0)
+
+            (repo / "src" / "b.py").write_text("b = 3\n", encoding="utf-8")
+            self._git(repo, "add", "src/b.py")
+            self._git(repo, "commit", "-m", "commit d")
+            after_one = json.loads(run_pm("drift", str(repo), "--json").stdout)
+            self.assertFalse(after_one["needs_review"])
+            self.assertEqual(len(after_one["source_commits"]), 1)
+
+            # Switching to a diverged branch where marked_head is not an ancestor avoids cross-branch drift
+            self._git(repo, "checkout", "-b", "feature-branch", "HEAD~2")
+            (repo / "src" / "a.py").write_text("a = 99\n", encoding="utf-8")
+            self._git(repo, "add", "src/a.py")
+            self._git(repo, "commit", "-m", "single feature commit")
+            diverged = json.loads(run_pm("drift", str(repo), "--json").stdout)
+            self.assertFalse(diverged["needs_review"])
+            self.assertEqual(len(diverged["source_commits"]), 1)
+
+    def test_drift_handles_non_ascii_and_arrow_filenames_live_and_ci(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "utf8-drift-repo"
+            self._init_repo(repo)
+            (repo / "src" / "caf\u00e9.py").write_text("x = 1\n", encoding="utf-8")
+            (repo / "src" / "old name.py").write_text("y = 1\n", encoding="utf-8")
+            skill = repo / ".agents" / "skills" / "demo-flow"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text(
+                "---\nname: demo-flow\ndescription: Use when running demo flow.\n---\n# Demo\n",
+                encoding="utf-8",
+            )
+            self._git(repo, "add", ".")
+            self._git(repo, "commit", "-m", "add utf8 files and skill")
+
+            # Modify UTF-8 file, rename to filename containing ' -> ', and add untracked CJK file
+            (repo / "src" / "caf\u00e9.py").write_text("x = 2\n", encoding="utf-8")
+            self._git(repo, "mv", "src/old name.py", "src/new -> name.py")
+            (repo / "src" / "\u65e5\u672c\u8a9e.py").write_text("z = 3\n", encoding="utf-8")
+
+            live = json.loads(run_pm("drift", str(repo), "--json").stdout)
+            self.assertTrue(live["needs_review"])
+            self.assertEqual(
+                live["dirty_source_files"],
+                ["src/caf\u00e9.py", "src/new -> name.py", "src/\u65e5\u672c\u8a9e.py"],
+            )
+
+            # Mark reviewed, then edit UTF-8 file again -> content hash delta MUST detect it
+            self.assertEqual(run_pm("drift", str(repo), "--mark").returncode, 0)
+            (repo / "src" / "caf\u00e9.py").write_text("x = 999\n", encoding="utf-8")
+            after_edit = json.loads(run_pm("drift", str(repo), "--threshold", "1", "--json").stdout)
+            self.assertTrue(after_edit["needs_review"])
+            self.assertEqual(after_edit["changed_since_mark"], ["src/caf\u00e9.py"])
+
+            # Commit UTF-8 / arrow changes and verify CI mode parses -z diff cleanly
+            self._git(repo, "add", ".")
+            self._git(repo, "commit", "-m", "update utf8 and arrow files")
+            ci = json.loads(run_pm("drift", str(repo), "--ci", "--json").stdout)
+            self.assertTrue(ci["needs_review"])
+            self.assertEqual(
+                ci["changed_source_files"],
+                ["src/caf\u00e9.py", "src/new -> name.py", "src/\u65e5\u672c\u8a9e.py"],
+            )
+
     def test_wire_hooks_non_destructive_merge_idempotent_dry_run_and_refuses_corrupt_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
