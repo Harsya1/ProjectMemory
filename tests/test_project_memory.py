@@ -517,7 +517,7 @@ class TestInstaller(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(ver.returncode, 0, msg=ver.stderr)
-            self.assertIn("project-memory 1.2.1", ver.stdout)
+            self.assertIn("project-memory 1.2.2", ver.stdout)
 
             dry = subprocess.run(
                 ["bash", str(INSTALLER_SH), "--dry-run"],

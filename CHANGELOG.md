@@ -4,6 +4,23 @@ All notable changes to `project-memory` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.2.2] - 2026-12-19
+
+### Added
+- Opt-in repo-local OpenCode slash-command wiring (`pm.py wire --opencode` -> `.opencode/commands/project-memory.md`), `.opencode/skills/<slug>` shadowing detection in `pm.py status` and `pm.py doctor`, `.opencode/skills/` discovery in `fast.py init-scan`, and `.opencode/` exclusion from live and CI drift checks.
+- Documentation for OpenCode `XDG_CONFIG_HOME` resolution, `npx skills add` slash-command setup notes, and `wire --opencode` across `README.md` and `skills/project-memory/SKILL.md`.
+
+### Changed
+- Defaulted `antigravity` in `install.py` to standalone copy (`DEFAULT_COPY_TARGETS`, migrating existing symlinks on re-run and keeping `--link` opt-in), with `--copy` converting existing repo links across targets and refreshing managed OpenCode command copies while protecting user customizations.
+- Aligned `docs/assets/skill-lifecycle-{light,dark}.{png,svg}` with the 5-core-command UX and updated the standalone `pm.py update` hint to avoid recommending unconditional `--copy`.
+
+### Fixed
+- Resolved OpenCode `XDG_CONFIG_HOME` precedence (`OPENCODE_CONFIG_DIR -> XDG_CONFIG_HOME/opencode -> ~/.config/opencode`) in `skills/project-memory/scripts/_links.py` and `install.py`.
+- Advanced live drift baseline in `skills/project-memory/scripts/_drift.py` when a newer `.agents/skills/` commit lands, ignored diverged branch marks, short-circuited `baseline == HEAD`, and switched Git `status`/`diff`/`ls-files` parsing to NUL-delimited (`-z`) UTF-8 output with `core.quotepath=false`.
+- Hardened Windows NTFS junction creation in `skills/project-memory/scripts/_links.py` by preferring `_winapi.CreateJunction`, falling back to copy on unsupported Win32 reparse errors, and blocking `cmd.exe` fallback when paths contain shell metacharacters.
+- Tracked `[`/`]` bracket depth outside quotes and comments in `fast.py`'s Python 3.10 TOML fallback so PEP 508 extras (e.g. `uvicorn[standard]`) do not truncate `dependencies`.
+- Replaced the `len == 1` empty-backtick heuristic in `validate.py` with linear `_has_empty_backticks()` to catch multiple and mixed stripped placeholders, and routed fresh directory copies through atomic `sync_dir_copy()`.
+
 ## [1.2.1] - 2026-12-15
 
 ### Added
