@@ -426,7 +426,7 @@ def _create_windows_junction(dest: Path, abs_target: Path) -> str:
         except OSError as exc:
             winapi_err = exc
             if not dest.exists() and getattr(exc, "winerror", None) in _WIN_JUNCTION_UNSUPPORTED_ERRORS:
-                shutil.copytree(abs_target, dest, ignore=COPY_IGNORE)
+                sync_dir_copy(dest, abs_target)
                 return "copy"
             if not isinstance(exc, PermissionError):
                 raise OSError(f"Failed to create symlink or NTFS junction at {dest}: {exc}") from exc
@@ -450,7 +450,7 @@ def _create_windows_junction(dest: Path, abs_target: Path) -> str:
         return "junction"
     detail = (res.stderr or res.stdout).strip() or f"exit {res.returncode}"
     if not dest.exists() and ("ntfs" in detail.lower() or "not supported" in detail.lower()):
-        shutil.copytree(abs_target, dest, ignore=COPY_IGNORE)
+        sync_dir_copy(dest, abs_target)
         return "copy"
     raise OSError(f"Failed to create symlink or NTFS junction at {dest}: {detail}")
 
@@ -470,7 +470,7 @@ def create_dir_link(
     abs_target = target.resolve()
 
     if force_copy or portable_copy_reason(dest, abs_target) is not None:
-        shutil.copytree(abs_target, dest, ignore=COPY_IGNORE)
+        sync_dir_copy(dest, abs_target)
         return "copy"
 
     if os.name != "nt":

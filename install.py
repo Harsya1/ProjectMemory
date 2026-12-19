@@ -20,7 +20,6 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from _links import (  # noqa: E402
-    COPY_IGNORE,
     create_dir_link,
     create_file_link_or_copy,
     dir_matches_source,
@@ -341,11 +340,7 @@ def main(argv: list[str] | None = None) -> int:
                                 print(f"ERROR    [{name}] {exc} (retry with --copy)", file=sys.stderr)
                                 status = 1
                             else:
-                                label = (
-                                    f"COPIED ({reason or 'portable'} fallback)"
-                                    if mode == "copy"
-                                    else f"LINKED ({mode})"
-                                )
+                                label = "COPIED (portable fallback)" if mode == "copy" else f"LINKED ({mode})"
                                 print(f"{label:8s} [{name}] {dest} -> {SRC_DIR} (replaced copy)")
                 elif dir_matches_source(dest, SRC_DIR):
                     print(f"OK       [{name}] already installed (copy): {dest}")
@@ -371,8 +366,7 @@ def main(argv: list[str] | None = None) -> int:
             mode = "copy" if use_copy else "link"
             print(f"[dry-run] {mode} {SRC_DIR} -> {dest}")
         elif use_copy:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(SRC_DIR, dest, ignore=COPY_IGNORE)
+            sync_dir_copy(dest, SRC_DIR)
             print(f"COPIED   [{name}] {dest} <- {SRC_DIR}")
         else:
             reason = portable_copy_reason(dest, SRC_DIR)

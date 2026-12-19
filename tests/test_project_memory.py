@@ -783,6 +783,23 @@ class TestInstaller(unittest.TestCase):
             self.assertIn("UPDATED  [opencode:cmd]", forced.stdout)
             self.assertTrue(file_matches_source(cmd_dest, SKILL_DIR / "assets" / "opencode-command.md"))
 
+    def test_fresh_copy_uses_atomic_staging_and_leaves_no_partial_dir_on_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dest = root / "skills" / "project-memory"
+
+            def broken_copytree(src: Path, dst: Path, **_kwargs: object) -> None:
+                Path(dst).mkdir(parents=True, exist_ok=True)
+                (Path(dst) / "partial.txt").write_text("incomplete\n", encoding="utf-8")
+                raise OSError("simulated mid-copy failure")
+
+            with mock.patch.object(_links.shutil, "copytree", side_effect=broken_copytree):
+                with self.assertRaises(OSError):
+                    _links.sync_dir_copy(dest, SKILL_DIR)
+
+            self.assertFalse(dest.exists())
+            self.assertEqual(list(dest.parent.glob("*.pm-sync-*")), [])
+
 
 class TestPmCli(unittest.TestCase):
     def test_status_on_empty_repo_suggests_init(self) -> None:
