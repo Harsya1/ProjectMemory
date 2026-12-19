@@ -1022,12 +1022,38 @@ def _md_headings(text: str, *, max_level: int = 3, max_items: int = 12) -> list[
     return out
 
 
+def _scan_toml_array_line(line: str, depth: int) -> tuple[str, int]:
+    """Strip trailing `#` comment outside quotes and update `[`/`]` bracket depth."""
+    quote: str | None = None
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if quote == '"' and ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if quote is not None:
+            if ch == quote:
+                quote = None
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch == "#":
+            return line[:i], depth
+        elif ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        i += 1
+    return line, depth
+
+
 def _parse_toml_fallback(text: str) -> dict[str, Any]:
     """Minimal stdlib TOML extractor for Python 3.10 fallback (pyproject.toml / Cargo.toml)."""
     data: dict[str, Any] = {}
     section_path: list[str] = []
     in_array_key: str | None = None
     array_buf: list[str] = []
+    array_depth = 0
 
     def current_section() -> dict[str, Any]:
         node = data
@@ -1040,19 +1066,23 @@ def _parse_toml_fallback(text: str) -> dict[str, Any]:
         return node
 
     def extract_quoted_items(chunk: str) -> list[str]:
-        return [m.group(1) or m.group(2) for m in re.finditer(r'"([^"]*)"|\'([^\']*)\'', chunk)]
+        return [
+            m.group(1) if m.group(1) is not None else m.group(2)
+            for m in re.finditer(r'"((?:\\.|[^"\\])*)"|\'([^\']*)\'', chunk)
+        ]
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
         if in_array_key is not None:
-            array_buf.append(line)
-            if "]" in line:
-                joined = " ".join(array_buf)
-                current_section()[in_array_key] = extract_quoted_items(joined)
+            code, array_depth = _scan_toml_array_line(line, array_depth)
+            array_buf.append(code)
+            if array_depth <= 0:
+                current_section()[in_array_key] = extract_quoted_items(" ".join(array_buf))
                 in_array_key = None
                 array_buf = []
+                array_depth = 0
             continue
         sec_m = re.match(r"^\[([A-Za-z0-9_.-]+)\]\s*(?:#.*)?$", line)
         if sec_m:
@@ -1065,17 +1095,21 @@ def _parse_toml_fallback(text: str) -> dict[str, Any]:
         key = key.strip().strip('"').strip("'")
         val = val.strip()
         if val.startswith("["):
-            if "]" in val:
-                current_section()[key] = extract_quoted_items(val)
+            code, depth = _scan_toml_array_line(val, 0)
+            if depth <= 0:
+                current_section()[key] = extract_quoted_items(code)
             else:
                 in_array_key = key
-                array_buf = [val]
+                array_buf = [code]
+                array_depth = depth
             continue
         q = re.match(r'^(?:"([^"]*)"|\'([^\']*)\')', val)
         if q:
             current_section()[key] = q.group(1) if q.group(1) is not None else q.group(2)
         else:
             current_section()[key] = re.sub(r"\s+#.*$", "", val).strip()
+    if in_array_key is not None and array_buf:
+        current_section()[in_array_key] = extract_quoted_items(" ".join(array_buf))
     return data
 
 

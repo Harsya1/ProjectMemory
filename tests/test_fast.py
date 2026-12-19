@@ -619,6 +619,34 @@ class TestInitScan(FastTestBase):
         self.assertIn("name=seat-engine", text)
         self.assertIn("serde, tokio", text)
 
+    def test_python310_toml_fallback_handles_extras_and_inline_comments(self) -> None:
+        toml_text = (
+            "[project]\n"
+            'name = "edge-app"\n'
+            "dependencies = [\n"
+            '  "uvicorn[standard]>=0.30",\n'
+            '  "fastapi>=0.115", # TODO [fix] "fake-dep"\n'
+            '  "pydantic[email]>=2.0",\n'
+            "]\n"
+            'optional = ["httpx[http2]>=0.27",\n'
+            '  "pytest>=8.0",\n'
+            "]\n"
+        )
+        parsed = fast._parse_toml_fallback(toml_text)
+        self.assertEqual(
+            parsed["project"]["dependencies"],
+            ["uvicorn[standard]>=0.30", "fastapi>=0.115", "pydantic[email]>=2.0"],
+        )
+        self.assertEqual(
+            parsed["project"]["optional"],
+            ["httpx[http2]>=0.27", "pytest>=8.0"],
+        )
+        (self.repo / "pyproject.toml").write_text(toml_text, encoding="utf-8")
+        with mock.patch.object(fast, "tomllib", None):
+            text = fast.scan_repo_for_init(self.repo)["text"]
+        self.assertIn("fastapi, pydantic, uvicorn", text)
+        self.assertNotIn("fake-dep", text)
+
     def test_global_secret_denylist_blocks_all_sensitive_files_and_dirs(self) -> None:
         self._build_rich_repo()
         secret_files = {
