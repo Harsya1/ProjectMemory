@@ -19,8 +19,8 @@ DEFAULT_DRIFT_THRESHOLD = 2
 DEFAULT_HOOK_TIMEOUT = 2.0
 _MAX_HASH_BYTES = 256 * 1024
 
-_META_PREFIXES = (".agents/", ".claude/", ".hermes/", ".git/")
-_META_EXACT = frozenset({".agents", ".claude", ".hermes", ".git"})
+_META_PREFIXES = (".agents/", ".claude/", ".hermes/", ".opencode/", ".git/")
+_META_EXACT = frozenset({".agents", ".claude", ".hermes", ".opencode", ".git"})
 _HARNESS_RULE_FILES = frozenset({"agents.md", "claude.md", "gemini.md"})
 _NOISE_BASENAMES = frozenset(
     {
@@ -263,7 +263,7 @@ def _source_commits_since(
         return [], []
     diff_res = _git_run(
         repo,
-        ["diff", "--name-only", f"{baseline_sha}..HEAD", "--", ".", ":!.agents", ":!.claude", ":!.hermes"],
+        ["diff", "--name-only", f"{baseline_sha}..HEAD", "--", ".", ":!.agents", ":!.claude", ":!.hermes", ":!.opencode"],
         deadline=deadline,
     )
     if diff_res.returncode != 0:
@@ -279,7 +279,7 @@ def _source_commits_since(
         return [], []
     log_res = _git_run(
         repo,
-        ["log", "--oneline", f"{baseline_sha}..HEAD", "--", ".", ":!.agents", ":!.claude", ":!.hermes"],
+        ["log", "--oneline", f"{baseline_sha}..HEAD", "--", ".", ":!.agents", ":!.claude", ":!.hermes", ":!.opencode"],
         deadline=deadline,
     )
     commits = [line.strip() for line in log_res.stdout.splitlines() if line.strip()] if log_res.returncode == 0 else []

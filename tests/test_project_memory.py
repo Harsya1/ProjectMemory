@@ -935,6 +935,96 @@ class TestPmCli(unittest.TestCase):
             self.assertEqual(st_ok.returncode, 0, msg=st_ok.stderr)
             self.assertIn("Hermes trust: trusted", st_ok.stdout)
 
+    def test_wire_opencode_command_lifecycle_and_shadow_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            repo = root / "oc-repo"
+            skill_dir = repo / ".agents" / "skills" / "demo-flow"
+            skill_dir.mkdir(parents=True)
+            (skill_dir / "SKILL.md").write_text(
+                "---\nname: demo-flow\ndescription: Use when running demo flow.\n---\n# Demo\n",
+                encoding="utf-8",
+            )
+
+            # Default wire does NOT create .opencode/commands/project-memory.md (strictly opt-in)
+            default_w = run_pm("wire", str(repo), home=home)
+            self.assertEqual(default_w.returncode, 0, msg=default_w.stderr)
+            oc_cmd = repo / ".opencode" / "commands" / "project-memory.md"
+            self.assertFalse(oc_cmd.exists())
+
+            # --opencode --dry-run previews without writing
+            dry = run_pm("wire", str(repo), "--opencode", "--dry-run", home=home)
+            self.assertEqual(dry.returncode, 0, msg=dry.stderr)
+            self.assertIn("[dry-run] write .opencode/commands/project-memory.md", dry.stdout)
+            self.assertFalse(oc_cmd.exists())
+
+            # --opencode writes repo-local command and second run is idempotent
+            w1 = run_pm("wire", str(repo), "--opencode", home=home)
+            self.assertEqual(w1.returncode, 0, msg=w1.stderr)
+            self.assertIn("WIRED [opencode] wrote .opencode/commands/project-memory.md", w1.stdout)
+            self.assertTrue(oc_cmd.is_file())
+            self.assertIn("$ARGUMENTS", oc_cmd.read_text(encoding="utf-8"))
+
+            w2 = run_pm("wire", str(repo), "--opencode", home=home)
+            self.assertEqual(w2.returncode, 0, msg=w2.stderr)
+            self.assertIn("OK    [opencode]", w2.stdout)
+
+            st = run_pm("status", str(repo), home=home)
+            self.assertEqual(st.returncode, 0, msg=st.stderr)
+            self.assertIn("OpenCode command: installed", st.stdout)
+
+            doc = run_pm("doctor", str(repo), home=home)
+            self.assertEqual(doc.returncode, 0, msg=doc.stdout + doc.stderr)
+            self.assertIn("[PASS] Repo OpenCode command", doc.stdout)
+
+            # Stale managed command -> WARN in status/doctor, refreshed cleanly by wire --opencode
+            oc_cmd.write_text(
+                "---\ndescription: Old list\n---\n\n"
+                "Load and strictly follow the `project-memory` skill to handle this request.\n\n"
+                "Arguments: $ARGUMENTS\n",
+                encoding="utf-8",
+            )
+            st_stale = run_pm("status", str(repo), home=home)
+            self.assertEqual(st_stale.returncode, 0, msg=st_stale.stderr)
+            self.assertIn("OpenCode command: stale", st_stale.stdout)
+            self.assertIn("WARN  [opencode]", st_stale.stderr)
+
+            doc_stale = run_pm("doctor", str(repo), home=home)
+            self.assertEqual(doc_stale.returncode, 0, msg=doc_stale.stdout + doc_stale.stderr)
+            self.assertIn("[WARN] Repo OpenCode command", doc_stale.stdout)
+
+            refreshed = run_pm("wire", str(repo), "--opencode", home=home)
+            self.assertEqual(refreshed.returncode, 0, msg=refreshed.stderr)
+            self.assertIn("UPDATED [opencode]", refreshed.stdout)
+
+            # Customized command is refused by wire --opencode and reported [INFO] by doctor
+            oc_cmd.write_text("---\ndescription: Custom\nagent: plan\n---\nCustom body\n", encoding="utf-8")
+            refused = run_pm("wire", str(repo), "--opencode", home=home)
+            self.assertEqual(refused.returncode, 1)
+            self.assertIn("refusing to overwrite", refused.stderr)
+            doc_custom = run_pm("doctor", str(repo), home=home)
+            self.assertEqual(doc_custom.returncode, 0, msg=doc_custom.stdout + doc_custom.stderr)
+            self.assertIn("[INFO] Repo OpenCode command", doc_custom.stdout)
+
+            # Separate .opencode/skills/<slug> triggers shadowing WARN in status and doctor
+            shadow_dir = repo / ".opencode" / "skills" / "demo-flow"
+            shadow_dir.mkdir(parents=True)
+            (shadow_dir / "SKILL.md").write_text("---\nname: demo-flow\ndescription: Old.\n---\n# Old\n", encoding="utf-8")
+            st_shadow = run_pm("status", str(repo), home=home)
+            self.assertEqual(st_shadow.returncode, 0)
+            self.assertIn("shadows .agents/skills/demo-flow", st_shadow.stderr)
+            doc_shadow = run_pm("doctor", str(repo), home=home)
+            self.assertEqual(doc_shadow.returncode, 0)
+            self.assertIn("OpenCode shadow '.opencode/skills/demo-flow'", doc_shadow.stdout)
+
+            # Symlinking .opencode/skills/<slug> to the canonical skill clears the shadow warning
+            shutil.rmtree(shadow_dir)
+            create_dir_link(shadow_dir, skill_dir)
+            st_linked = run_pm("status", str(repo), home=home)
+            self.assertEqual(st_linked.returncode, 0)
+            self.assertNotIn("shadows .agents/skills/demo-flow", st_linked.stderr)
+
 
 class TestDoctorAndUpdate(unittest.TestCase):
     def test_doctor_healthy_on_valid_repo_and_global_links(self) -> None:
@@ -1630,6 +1720,35 @@ class TestDriftAndHooks(unittest.TestCase):
             two = json.loads(run_pm("drift", str(repo), "--json").stdout)
             self.assertTrue(two["needs_review"])
             self.assertEqual(two["changed_since_mark"], ["src/a.py", "src/b.py"])
+
+    def test_drift_ignores_opencode_meta_dir_live_and_ci(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "oc-drift-repo"
+            self._init_repo(repo)
+            skill = repo / ".agents" / "skills" / "demo-flow"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text(
+                "---\nname: demo-flow\ndescription: Use when running demo flow.\n---\n# Demo\n",
+                encoding="utf-8",
+            )
+            self._git(repo, "add", ".agents/skills/demo-flow/SKILL.md")
+            self._git(repo, "commit", "-m", "add canonical skill")
+
+            # Editing 2 files under .opencode/ must NOT count as live source drift
+            (repo / ".opencode" / "commands").mkdir(parents=True)
+            (repo / ".opencode" / "skills" / "legacy").mkdir(parents=True)
+            (repo / ".opencode" / "commands" / "project-memory.md").write_text("---\ndescription: cmd\n---\n", encoding="utf-8")
+            (repo / ".opencode" / "skills" / "legacy" / "SKILL.md").write_text("# Legacy\n", encoding="utf-8")
+            live = json.loads(run_pm("drift", str(repo), "--json").stdout)
+            self.assertFalse(live["needs_review"])
+            self.assertEqual(live["dirty_source_files"], [])
+
+            # Committing .opencode/ changes must NOT trigger CI source drift either
+            self._git(repo, "add", ".opencode")
+            self._git(repo, "commit", "-m", "add opencode command and skill")
+            ci = json.loads(run_pm("drift", str(repo), "--ci", "--json").stdout)
+            self.assertFalse(ci["needs_review"])
+            self.assertEqual(ci["source_commits"], [])
 
     def test_wire_hooks_non_destructive_merge_idempotent_dry_run_and_refuses_corrupt_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

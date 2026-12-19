@@ -568,6 +568,9 @@ class TestInitScan(FastTestBase):
             encoding="utf-8",
         )
         make_skill(self.repo, "cinema-xxl", "Use when working on cinema-xxl.")
+        oc_skill = self.repo / ".opencode" / "skills" / "legacy-opencode"
+        oc_skill.mkdir(parents=True)
+        (oc_skill / "SKILL.md").write_text("---\nname: legacy-opencode\ndescription: Legacy.\n---\n", encoding="utf-8")
 
     def test_multistack_digest_fixed_order_and_json_telemetry(self) -> None:
         self._build_rich_repo()
@@ -588,6 +591,7 @@ class TestInitScan(FastTestBase):
 
         # Verify manifest & schema extractions
         self.assertIn("cinema-xxl", text)
+        self.assertIn("`.opencode/skills/`: legacy-opencode", text)
         self.assertIn("web/package.json", text)
         self.assertIn("cinema-worker", text)
         self.assertIn("httpx", text)

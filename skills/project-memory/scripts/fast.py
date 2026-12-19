@@ -105,6 +105,7 @@ _CODE_EXCLUDED_DIRS = frozenset(
         ".agents",
         ".claude",
         ".hermes",
+        ".opencode",
         ".github",
         "docs",
         ".requirement",
@@ -1764,6 +1765,14 @@ def scan_repo_for_init(
             c_entries = []
         if c_entries:
             skill_lines.append(f"- `.claude/skills/`: {', '.join(c_entries[:15])}")
+    opencode_dir = repo / ".opencode" / "skills"
+    if opencode_dir.is_dir():
+        try:
+            oc_entries = sorted(p.name for p in opencode_dir.iterdir() if not _has_newline(p.name))
+        except OSError:
+            oc_entries = []
+        if oc_entries:
+            skill_lines.append(f"- `.opencode/skills/`: {', '.join(oc_entries[:15])}")
 
     # 6. OMITTED
     omitted_lines: list[str] = []
