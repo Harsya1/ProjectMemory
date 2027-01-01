@@ -446,6 +446,12 @@ def _collect_rows(skills_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
     return rows, warnings
 
 
+def _require_positive_int(name: str, value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} must be >= 1")
+    return value
+
+
 def effective_index_cap(skills_count: int) -> int:
     """Return deterministic Level-0 INDEX.md UTF-8 byte cap for the given skill count."""
     if skills_count <= 12:
@@ -461,7 +467,11 @@ def build_index_md(
 ) -> dict[str, Any]:
     """Render deterministic Level-0 INDEX.md with 6-rung trim ladder + terminal row."""
     sorted_rows = sorted(rows, key=lambda r: r["slug"])
-    eff_cap = effective_index_cap(len(sorted_rows)) if cap_bytes is None else cap_bytes
+    eff_cap = (
+        effective_index_cap(len(sorted_rows))
+        if cap_bytes is None
+        else _require_positive_int("cap_bytes", cap_bytes)
+    )
 
     def render_full(desc_limit: int) -> str:
         lines = [
@@ -566,7 +576,11 @@ def generate_index(
     sdir = skills_dir if skills_dir is not None else repo / ".agents" / "skills"
     target = out_path if out_path is not None else repo / ".agents" / "INDEX.md"
     rows, warnings = _collect_rows(sdir)
-    eff_cap = effective_index_cap(len(rows)) if cap_bytes is None else cap_bytes
+    eff_cap = (
+        effective_index_cap(len(rows))
+        if cap_bytes is None
+        else _require_positive_int("cap_bytes", cap_bytes)
+    )
 
     if not rows:
         if not sdir.is_dir():
@@ -702,7 +716,11 @@ def check_index(
     sdir = skills_dir if skills_dir is not None else repo / ".agents" / "skills"
     target = index_path if index_path is not None else repo / ".agents" / "INDEX.md"
     rows, warnings = _collect_rows(sdir)
-    eff_cap = effective_index_cap(len(rows)) if cap_bytes is None else cap_bytes
+    eff_cap = (
+        effective_index_cap(len(rows))
+        if cap_bytes is None
+        else _require_positive_int("cap_bytes", cap_bytes)
+    )
 
     if not rows:
         if not target.is_file():
@@ -1530,8 +1548,7 @@ def scan_repo_for_init(
     code_tree_cap: int = INIT_SCAN_CODE_TREE_CAP,
 ) -> dict[str, Any]:
     """Produce a deterministic <= max_bytes batched discovery digest for /project-memory init."""
-    if code_tree_cap < 1:
-        raise ValueError("code_tree_cap must be >= 1")
+    _require_positive_int("code_tree_cap", code_tree_cap)
     max_bytes = max(256, int(max_bytes))
     file_cap = min(INIT_SCAN_FILE_CAP_BYTES, max(256, max_bytes // 2))
     warnings: list[str] = []
@@ -1598,6 +1615,16 @@ def scan_repo_for_init(
 
     code_tree, code_total = _collect_code_tree(repo, root_dirs, warnings, cap=code_tree_cap)
     if code_tree:
+        code_budget = max(128, max_bytes // 3)
+        emitted_tree: list[str] = []
+        used_bytes = 0
+        for rel in code_tree:
+            line_bytes = utf8_len(f"  - `{rel}`") + 1
+            if emitted_tree and used_bytes + line_bytes > code_budget:
+                break
+            emitted_tree.append(rel)
+            used_bytes += line_bytes
+        code_tree = emitted_tree
         if code_total > len(code_tree):
             root_lines.append(
                 f"- Code tree ({len(code_tree)}/{code_total} files; entry points first):"

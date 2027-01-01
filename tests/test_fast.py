@@ -282,6 +282,8 @@ class TestIndex(FastTestBase):
         self.assertEqual(d13["cap_bytes"], 2560)
         self.assertEqual(run_fast("index", cwd=self.repo).returncode, 0)
         self.assertEqual(run_fast("check", cwd=self.repo).returncode, 0)
+        c13 = json.loads(run_fast("check", "--json", cwd=self.repo).stdout)
+        self.assertEqual(c13["cap_bytes"], 2560)
 
         # 22 skills -> preserves full 60-char trigger descriptions inside 2560 bytes
         for i in range(13, 22):
@@ -296,8 +298,33 @@ class TestIndex(FastTestBase):
         self.assertFalse(d22["over_cap"])
         self.assertLessEqual(d22["bytes"], 2560)
 
-        # 26 skills -> transitions tier to 4096; 35 skills still preserve full 60-char descriptions
-        for i in range(22, 35):
+        # 25 -> 26 boundary transition -> check reports STALE until re-indexed at 4096 bytes
+        for i in range(22, 25):
+            make_skill(
+                self.repo,
+                f"skill-{i:02d}",
+                f"Use when handling production workflow number {i:02d} end to end.",
+            )
+        self.assertEqual(run_fast("index", cwd=self.repo).returncode, 0)
+        c25 = json.loads(run_fast("check", "--json", cwd=self.repo).stdout)
+        self.assertEqual(c25["status"], "ok")
+        self.assertEqual(c25["cap_bytes"], 2560)
+
+        make_skill(
+            self.repo,
+            "skill-25",
+            "Use when handling production workflow number 25 end to end.",
+        )
+        r_c26_stale = run_fast("check", "--json", cwd=self.repo)
+        self.assertEqual(r_c26_stale.returncode, 1)
+        self.assertEqual(json.loads(r_c26_stale.stdout)["cap_bytes"], 4096)
+        self.assertEqual(run_fast("index", cwd=self.repo).returncode, 0)
+        c26_ok = json.loads(run_fast("check", "--json", cwd=self.repo).stdout)
+        self.assertEqual(c26_ok["status"], "ok")
+        self.assertEqual(c26_ok["cap_bytes"], 4096)
+
+        # 35 skills still preserve full 60-char descriptions inside 4096 bytes
+        for i in range(26, 35):
             make_skill(
                 self.repo,
                 f"skill-{i:02d}",
@@ -340,6 +367,25 @@ class TestIndex(FastTestBase):
         chk_auto = fast.check_index(self.repo)
         self.assertEqual(chk_auto["status"], "stale")
         self.assertEqual(chk_auto["cap_bytes"], fast.INDEX_MID_CAP_BYTES)
+
+    def test_invalid_cap_bytes_and_code_tree_cap_types_raise_value_error(self) -> None:
+        make_skill(self.repo, "alpha", "Use when testing alpha.")
+        rows, _ = fast._collect_rows(self.repo / ".agents" / "skills")
+        fast.generate_index(self.repo)
+        orig_index = (self.repo / ".agents" / "INDEX.md").read_bytes()
+
+        for bad in (0, -5, True, False, 1.5, "10"):
+            with self.assertRaises(ValueError, msg=f"build_index_md cap_bytes={bad!r}"):
+                fast.build_index_md(rows, cap_bytes=bad)  # type: ignore[arg-type]
+            with self.assertRaises(ValueError, msg=f"generate_index cap_bytes={bad!r}"):
+                fast.generate_index(self.repo, cap_bytes=bad)  # type: ignore[arg-type]
+            with self.assertRaises(ValueError, msg=f"check_index cap_bytes={bad!r}"):
+                fast.check_index(self.repo, cap_bytes=bad)  # type: ignore[arg-type]
+        self.assertEqual((self.repo / ".agents" / "INDEX.md").read_bytes(), orig_index)
+
+        for bad in (True, False, 1.5, "10"):
+            with self.assertRaises(ValueError, msg=f"code_tree_cap={bad!r}"):
+                fast.scan_repo_for_init(self.repo, code_tree_cap=bad)  # type: ignore[arg-type]
 
     def test_empty_repo_and_missing_skills_dir_exit_zero_and_warn(self) -> None:
         r = run_fast("index", cwd=self.repo)
@@ -911,7 +957,15 @@ class TestInitScan(FastTestBase):
         self.assertIn("code tree: +2 more", d22["text"])
         self.assertLessEqual(d22["bytes"], fast.INIT_SCAN_CAP_BYTES)
 
-        # Large --code-tree-cap with small --max-bytes and multibyte UTF-8 stays strictly <= 900 bytes
+        # code_tree_cap > total files -> omits /total and records no code-tree omission
+        r30 = run_fast("init-scan", str(self.repo), "--code-tree-cap", "30", "--json", cwd=self.repo)
+        self.assertEqual(r30.returncode, 0, r30.stderr)
+        d30 = json.loads(r30.stdout)
+        self.assertEqual(len(d30["code_tree"]), 24)
+        self.assertIn("- Code tree (24 files; entry points first):", d30["text"])
+        self.assertNotIn("code tree:", d30["text"])
+
+        # Large --code-tree-cap with small --max-bytes and multibyte UTF-8 stays bounded in both text and JSON
         (self.repo / "docs").mkdir(exist_ok=True)
         (self.repo / "docs" / "id.md").write_text(
             "# Arsitektur — 🚀\n" + "\n".join(f"## Bagian {i} 日本語" for i in range(40)),
@@ -928,6 +982,39 @@ class TestInitScan(FastTestBase):
         )
         self.assertEqual(r_capped.returncode, 0, r_capped.stderr)
         self.assertLessEqual(len(r_capped.stdout.rstrip("\n").encode("utf-8")), 900)
+
+        r_capped_json = run_fast(
+            "init-scan",
+            str(self.repo),
+            "--code-tree-cap",
+            "50",
+            "--max-bytes",
+            "900",
+            "--json",
+            cwd=self.repo,
+        )
+        self.assertEqual(r_capped_json.returncode, 0, r_capped_json.stderr)
+        d_capped = json.loads(r_capped_json.stdout)
+        self.assertLessEqual(d_capped["bytes"], 900)
+        self.assertLess(len(d_capped["code_tree"]), 24)
+        emitted_bytes = len("\n".join(f"  - `{p}`" for p in d_capped["code_tree"]).encode("utf-8"))
+        self.assertLessEqual(emitted_bytes, 300)
+        self.assertIn(f"- Code tree ({len(d_capped['code_tree'])}/24 files; entry points first):", d_capped["text"])
+        self.assertGreaterEqual(d_capped["omitted_count"], 1)
+
+        # Huge code_tree_cap on long nested monorepo paths must not starve OVERVIEW or MANIFESTS
+        (self.repo / "README.md").write_text("# Demo Monorepo\n## Overview\n", encoding="utf-8")
+        (self.repo / "package.json").write_text('{"name":"demo","scripts":{"test":"echo ok"}}', encoding="utf-8")
+        for i in range(100):
+            lp = self.repo / "services" / f"domain-billing-module-{i:03d}" / "handlers" / f"endpoint_controller_{i:03d}.py"
+            lp.parent.mkdir(parents=True, exist_ok=True)
+            lp.write_text("x = 1\n", encoding="utf-8")
+        d_huge = fast.scan_repo_for_init(self.repo, max_bytes=8192, code_tree_cap=100000)
+        self.assertLessEqual(d_huge["bytes"], 8192)
+        self.assertLess(len(d_huge["code_tree"]), 100)
+        self.assertIn("## OVERVIEW", d_huge["text"])
+        self.assertIn("## MANIFESTS", d_huge["text"])
+        self.assertIn("code tree: +", d_huge["text"])
 
         for bad in ("0", "-5"):
             r_bad = run_fast("init-scan", str(self.repo), "--code-tree-cap", bad, cwd=self.repo)
