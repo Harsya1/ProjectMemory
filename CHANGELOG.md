@@ -4,6 +4,17 @@ All notable changes to `project-memory` are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2027-01-01
+
+### Added
+- Deterministic count-tiered `INDEX.md` byte cap in `skills/project-memory/scripts/fast.py` (`effective_index_cap()`: `<= 12` skills -> `1536 B`, `13–25` -> `2560 B`, `26+` -> `4096 B`) with explicit `cap_bytes` override support and `"cap_bytes"` JSON telemetry across `build_index_md()`, `generate_index()`, and `check_index()`.
+- Opt-in `--code-tree-cap` flag on `fast.py init-scan` (`code_tree_cap` parameter on `scan_repo_for_init()`, default `15`, rejecting values `< 1` while still obeying `--max-bytes`).
+- Large-repository procedural guidance in `skills/project-memory/SKILL.md` and `references/init-playbook.md`: incremental per-domain mapping (`/project-memory save <domain>`), non-forked read-only subagent offloading for raw exploration, and explicit anti-compression-leak boundaries for output-compression/minimalism modes (`caveman`, `ponytail`).
+- Zero-LLM-token companion CLI recipes in `README.md` (`ctags --output-format=json`, `rg --json`, native framework route dumpers, and a Python 3.10+ stdlib `openapi.json` compact route table one-liner) under the `Large repositories` guide.
+
+### Changed
+- Trimmed `AGENTS_MD_SNIPPET` in `skills/project-memory/scripts/pm.py` and `README.md` (`~36%` smaller baseline), replacing the mechanical `"2+ source files"` trigger with a lean judgment-gated rule for non-obvious workflows, contracts, and repeated traps, plus a `Stop`-hook `--threshold` tuning tip for large repos.
+
 ## [1.2.2] - 2026-12-19
 
 ### Added
@@ -12,7 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 - Defaulted `antigravity` in `install.py` to standalone copy (`DEFAULT_COPY_TARGETS`, migrating existing symlinks on re-run and keeping `--link` opt-in), with `--copy` converting existing repo links across targets and refreshing managed OpenCode command copies while protecting user customizations.
-- Aligned `docs/assets/skill-lifecycle-{light,dark}.{png,svg}` with the 5-core-command UX and updated the standalone `pm.py update` hint to avoid recommending unconditional `--copy`.
+- Aligned `docs/assets/skill-lifecycle-{light,dark}.png` with the 5-core-command UX and updated the standalone `pm.py update` hint to avoid recommending unconditional `--copy`.
 
 ### Fixed
 - Resolved OpenCode `XDG_CONFIG_HOME` precedence (`OPENCODE_CONFIG_DIR -> XDG_CONFIG_HOME/opencode -> ~/.config/opencode`) in `skills/project-memory/scripts/_links.py` and `install.py`.

@@ -209,13 +209,13 @@ Instructions alone are probabilistic. Layer up to three levels depending on how 
 
 ### 1. In your agent (`AGENTS.md` trigger)
 
-`pm.py wire` appends this index-first lookup + conditional Definition-of-Done snippet to `AGENTS.md` (and automatically appends `@AGENTS.md` if the repo already has a `CLAUDE.md`):
+`pm.py wire` appends this lean index-first + judgment-gated trigger to `AGENTS.md` (and automatically appends `@AGENTS.md` if the repo already has a `CLAUDE.md`):
 
 ```markdown
 ## Project Memory
 
-- **Skill lookup (index-first):** If `.agents/INDEX.md` exists, read it first to pick the relevant skill instead of scanning or loading every `SKILL.md` in full.
-- **Definition of Done:** Before reporting a task complete after modifying 2+ source files or resolving a non-trivial workflow, integration, or repeated debugging trap: run `/project-memory save` (or `/project-memory audit`) and show the `project-memory:` status banner and diff for review.
+- Read `.agents/INDEX.md` first (if present) to pick only the relevant `SKILL.md`.
+- Run `/project-memory save` (or `audit`) only after solving a non-obvious workflow, integration contract, or repeated debugging trap—skip trivial edits, feature+test pairs, and pure renames/formatting.
 ```
 
 ### 2. Session-end `Stop` hooks (Antigravity & Claude Code, opt-in)
@@ -229,6 +229,7 @@ python3 skills/project-memory/scripts/pm.py wire /path/to/target-repo --hooks
 - `pm.py hook` is strictly fail-open (`exit 0`, `{}`) with a 2-second time budget, loop guards (`stop_hook_active`, `continuationActive`, `executionNum > 0`) plus harness-independent mark-on-nudge outside the sandbox, and automatic suppression when `.agents/skills/` was already updated.
 - State lives outside the working tree in `<git-common-dir>/project-memory-state.json` (worktree-safe, keyed by repo path with per-file content hashes).
 - *Sandboxed CLI tip:* `antigravity` installs as a standalone copy by default; if another harness runs commands inside a strict workspace sandbox that blocks symlinks to other repos, install globally with `python3 install.py --copy` (converts existing repo links in place).
+- *Large-repo threshold tip:* On large repos or heavy refactors, append `--threshold 4` (or `5`) to the wired `pm.py hook` command in `.agents/hooks.json` / `.claude/settings.json` to reduce extra-turn nudges (default: `2`).
 
 ### 3. Scheduled audits & CI drift net (Hermes Cron & GitHub Actions)
 
@@ -259,6 +260,22 @@ Repos where `.agents/skills/` is gitignored exit `0` gracefully with `skills not
 - **Wider entry-point sampling &amp; adaptive index:** Pass `--code-tree-cap 30` to `fast.py init-scan` when needed (still bounded by `--max-bytes`, default `8 KB`). `.agents/INDEX.md` stays `<= 1.5 KB` for small repos and scales deterministically up to `4 KB` (`26+` skills) so trigger descriptions are preserved, with `fast.py outline`/`section` available as the L1 triage layer.
 - **Compression-mode boundary:** Terse output or minimalism modes (such as `caveman` or `ponytail`) apply to chat replies and code diffs—never truncate verified technical facts, module relationships, or checks inside `SKILL.md` or `references/`.
 - **Companion boundary:** Keep `project-memory` focused on procedural playbooks and non-obvious invariants. For exhaustive route, symbol, or call-graph discovery across thousands of files, pair it with deterministic zero-LLM-token CLIs (such as `ctags` or `ast-grep`) or your preferred repo indexer (e.g., Aider RepoMap, LSP, or OpenViking).
+
+**Zero-LLM-token discovery recipes** *(always filter by prefix or symbol—never dump full raw JSON into agent context)*:
+
+```bash
+# Symbol definitions (Universal Ctags JSON) & live call sites (ripgrep JSON)
+ctags -R --output-format=json -f - . | grep '"function"'
+rg --json "<symbol>"
+
+# Native framework route dumpers (run directly in the target repo)
+php artisan route:list --json          # Laravel
+bundle exec rails routes               # Rails
+# FastAPI: python3 -c "import json; from app.main import app; print(json.dumps(app.openapi()))" > openapi.json
+
+# Compact route table from openapi.json / swagger.json (Python 3.10+ stdlib, optional prefix filter)
+python3 -c "import json,sys; p=json.load(open(sys.argv[1],encoding='utf-8')).get('paths',{}); pfx=sys.argv[2] if len(sys.argv)>2 else ''; ms={'get','post','put','patch','delete','head','options'}; [print(f'{m.upper():<6} {k}  # '+str(v.get('summary') or v.get('operationId') or '')) for k,ops in sorted(p.items()) if k.startswith(pfx) and isinstance(ops,dict) for m,v in ops.items() if m.lower() in ms and isinstance(v,dict)]" openapi.json /api/billing
+```
 
 </details>
 

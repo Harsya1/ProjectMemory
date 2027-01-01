@@ -517,7 +517,7 @@ class TestInstaller(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(ver.returncode, 0, msg=ver.stderr)
-            self.assertIn("project-memory 1.2.2", ver.stdout)
+            self.assertIn("project-memory 1.3.0", ver.stdout)
 
             dry = subprocess.run(
                 ["bash", str(INSTALLER_SH), "--dry-run"],
@@ -865,7 +865,11 @@ class TestPmCli(unittest.TestCase):
             self.assertTrue(link_matches_target(link, s))
             if os.name != "nt":
                 self.assertEqual(os.readlink(link), "../../.agents/skills/api-be-fe-integration")
-            self.assertIn("project-memory", (repo / "AGENTS.md").read_text(encoding="utf-8"))
+            agents_txt = (repo / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertIn("project-memory", agents_txt)
+            self.assertNotIn("2+ source files", agents_txt)
+            self.assertIn("non-obvious", agents_txt)
+            self.assertLessEqual(len(agents_txt.encode("utf-8")), 350)
 
             second = run_pm("wire", str(repo))
             self.assertEqual(second.returncode, 0, msg=second.stderr)
