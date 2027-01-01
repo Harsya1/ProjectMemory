@@ -206,16 +206,16 @@ class TestIndex(FastTestBase):
         self.assertEqual(data["skills"][0]["description"], "Use when a / b: endpoints change.")
 
     def test_trim_ladder_walks_all_rungs_including_terminal_over_cap(self) -> None:
-        # 22 skills with 58-char descriptions -> exceeds full-60 cap, trims desc to 40 or 20
+        # Verify all 6 rungs against an explicit fixed 1536-byte cap (bypassing auto-scale)
         for i in range(22):
             make_skill(
                 self.repo,
                 f"skill-{i:02d}",
                 f"Use when handling production workflow number {i:02d} end to end.",
             )
-        r22 = run_fast("index", "--json", cwd=self.repo)
-        self.assertEqual(r22.returncode, 0, r22.stderr)
-        d22 = json.loads(r22.stdout)
+        rows22, _ = fast._collect_rows(self.repo / ".agents" / "skills")
+        d22 = fast.build_index_md(rows22, cap_bytes=fast.INDEX_CAP_BYTES)
+        self.assertEqual(d22["cap_bytes"], fast.INDEX_CAP_BYTES)
         self.assertLessEqual(d22["bytes"], fast.INDEX_CAP_BYTES)
         self.assertFalse(d22["over_cap"])
         self.assertIn(d22["desc_limit"], (40, 20))
@@ -227,8 +227,8 @@ class TestIndex(FastTestBase):
                 f"skill-{i:02d}",
                 f"Use when handling production workflow number {i:02d} end to end.",
             )
-        r40 = run_fast("index", "--json", cwd=self.repo)
-        d40 = json.loads(r40.stdout)
+        rows40, _ = fast._collect_rows(self.repo / ".agents" / "skills")
+        d40 = fast.build_index_md(rows40, cap_bytes=fast.INDEX_CAP_BYTES)
         self.assertLessEqual(d40["bytes"], fast.INDEX_CAP_BYTES)
         self.assertEqual(d40["desc_limit"], 0)
         self.assertIn(d40["layout"], ("no-desc", "slug-only"))
@@ -236,8 +236,8 @@ class TestIndex(FastTestBase):
         # 75 skills -> hits slug-only rung before terminal truncation
         for i in range(40, 75):
             make_skill(self.repo, f"skill-{i:02d}", f"Use when doing task {i:02d}.")
-        r75 = run_fast("index", "--json", cwd=self.repo)
-        d75 = json.loads(r75.stdout)
+        rows75, _ = fast._collect_rows(self.repo / ".agents" / "skills")
+        d75 = fast.build_index_md(rows75, cap_bytes=fast.INDEX_CAP_BYTES)
         self.assertLessEqual(d75["bytes"], fast.INDEX_CAP_BYTES)
         self.assertEqual(d75["layout"], "slug-only")
         self.assertFalse(d75["over_cap"])
@@ -245,15 +245,101 @@ class TestIndex(FastTestBase):
         # 120 skills -> hits terminal rung with (+K more skills) & over_cap=True strictly <= 1536 bytes
         for i in range(75, 120):
             make_skill(self.repo, f"skill-long-workflow-{i:03d}", f"Use when doing task {i:03d}.")
-        r120 = run_fast("index", cwd=self.repo)
-        self.assertEqual(r120.returncode, 0, r120.stderr)
-        self.assertIn("WARN", r120.stderr)
-        self.assertIn("more skills", r120.stderr)
+        rows120, _ = fast._collect_rows(self.repo / ".agents" / "skills")
+        d120 = fast.build_index_md(rows120, cap_bytes=fast.INDEX_CAP_BYTES)
+        self.assertTrue(d120["over_cap"])
+        self.assertLessEqual(d120["bytes"], fast.INDEX_CAP_BYTES)
+        self.assertIn("| ... (+", d120["markdown"])
+        self.assertIn("more skills) |", d120["markdown"])
+
+    def test_adaptive_index_cap_tiers_and_round_trip(self) -> None:
+        self.assertEqual(fast.effective_index_cap(0), fast.INDEX_CAP_BYTES)
+        self.assertEqual(fast.effective_index_cap(12), fast.INDEX_CAP_BYTES)
+        self.assertEqual(fast.effective_index_cap(13), fast.INDEX_MID_CAP_BYTES)
+        self.assertEqual(fast.effective_index_cap(25), fast.INDEX_MID_CAP_BYTES)
+        self.assertEqual(fast.effective_index_cap(26), fast.INDEX_MAX_CAP_BYTES)
+
+        # 12 skills -> stays in 1536-byte tier
+        for i in range(12):
+            make_skill(
+                self.repo,
+                f"skill-{i:02d}",
+                f"Use when handling production workflow number {i:02d} end to end.",
+            )
+        self.assertEqual(run_fast("index", cwd=self.repo).returncode, 0)
+        d12 = json.loads(run_fast("index", "--json", cwd=self.repo).stdout)
+        self.assertEqual(d12["cap_bytes"], 1536)
+        self.assertLessEqual(d12["bytes"], 1536)
+
+        # Adding 13th skill transitions tier to 2560 -> check reports STALE until re-indexed
+        make_skill(
+            self.repo,
+            "skill-12",
+            "Use when handling production workflow number 12 end to end.",
+        )
+        self.assertEqual(run_fast("check", cwd=self.repo).returncode, 1)
+        d13 = json.loads(run_fast("index", "--json", cwd=self.repo).stdout)
+        self.assertEqual(d13["cap_bytes"], 2560)
+        self.assertEqual(run_fast("index", cwd=self.repo).returncode, 0)
+        self.assertEqual(run_fast("check", cwd=self.repo).returncode, 0)
+
+        # 22 skills -> preserves full 60-char trigger descriptions inside 2560 bytes
+        for i in range(13, 22):
+            make_skill(
+                self.repo,
+                f"skill-{i:02d}",
+                f"Use when handling production workflow number {i:02d} end to end.",
+            )
+        d22 = json.loads(run_fast("index", "--json", cwd=self.repo).stdout)
+        self.assertEqual(d22["cap_bytes"], 2560)
+        self.assertEqual(d22["desc_limit"], 60)
+        self.assertFalse(d22["over_cap"])
+        self.assertLessEqual(d22["bytes"], 2560)
+
+        # 26 skills -> transitions tier to 4096; 35 skills still preserve full 60-char descriptions
+        for i in range(22, 35):
+            make_skill(
+                self.repo,
+                f"skill-{i:02d}",
+                f"Use when handling production workflow number {i:02d} end to end.",
+            )
+        d35 = json.loads(run_fast("index", "--json", cwd=self.repo).stdout)
+        self.assertEqual(d35["cap_bytes"], 4096)
+        self.assertEqual(d35["desc_limit"], 60)
+        self.assertFalse(d35["over_cap"])
+        self.assertLessEqual(d35["bytes"], 4096)
+
+        # 165 skills -> hits terminal rung strictly <= 4096 bytes with WARN on stderr
+        for i in range(35, 165):
+            make_skill(self.repo, f"skill-long-workflow-{i:03d}", f"Use when doing task {i:03d}.")
+        r165 = run_fast("index", cwd=self.repo)
+        self.assertEqual(r165.returncode, 0, r165.stderr)
+        self.assertIn("WARN", r165.stderr)
+        self.assertIn("more skills", r165.stderr)
         idx_bytes = (self.repo / ".agents" / "INDEX.md").read_bytes()
-        self.assertLessEqual(len(idx_bytes), fast.INDEX_CAP_BYTES)
+        self.assertLessEqual(len(idx_bytes), 4096)
         idx_text = idx_bytes.decode("utf-8")
         self.assertIn("| ... (+", idx_text)
         self.assertIn("more skills) |", idx_text)
+
+    def test_explicit_cap_bytes_override_in_generate_and_check(self) -> None:
+        for i in range(22):
+            make_skill(
+                self.repo,
+                f"skill-{i:02d}",
+                f"Use when handling production workflow number {i:02d} end to end.",
+            )
+        gen = fast.generate_index(self.repo, cap_bytes=fast.INDEX_CAP_BYTES)
+        self.assertEqual(gen["cap_bytes"], fast.INDEX_CAP_BYTES)
+        self.assertLessEqual(gen["bytes"], fast.INDEX_CAP_BYTES)
+
+        chk_fixed = fast.check_index(self.repo, cap_bytes=fast.INDEX_CAP_BYTES)
+        self.assertEqual(chk_fixed["status"], "ok")
+        self.assertEqual(chk_fixed["cap_bytes"], fast.INDEX_CAP_BYTES)
+
+        chk_auto = fast.check_index(self.repo)
+        self.assertEqual(chk_auto["status"], "stale")
+        self.assertEqual(chk_auto["cap_bytes"], fast.INDEX_MID_CAP_BYTES)
 
     def test_empty_repo_and_missing_skills_dir_exit_zero_and_warn(self) -> None:
         r = run_fast("index", cwd=self.repo)
@@ -294,16 +380,24 @@ class TestCheck(FastTestBase):
 
     def test_golden_master_passes_on_normal_and_over_cap_90_skills_and_catches_edits(self) -> None:
         for i in range(90):
-            make_skill(self.repo, f"skill-long-workflow-{i:02d}", f"Use when doing task {i:02d}.")
+            make_skill(self.repo, f"skill-long-workflow-{i:03d}", f"Use when doing task {i:03d}.")
         self.assertEqual(run_fast("index", cwd=self.repo).returncode, 0)
 
-        # Immediately consistent even on terminal rung
-        ok = run_fast("check", cwd=self.repo)
-        self.assertEqual(ok.returncode, 0, ok.stderr)
-        self.assertIn("OK index consistent (90 skills", ok.stderr)
+        ok90 = run_fast("check", cwd=self.repo)
+        self.assertEqual(ok90.returncode, 0, ok90.stderr)
+        self.assertIn("OK index consistent (90 skills", ok90.stderr)
+
+        # 165 skills -> hits terminal over-cap rung under adaptive 4096-byte ceiling
+        for i in range(90, 165):
+            make_skill(self.repo, f"skill-long-workflow-{i:03d}", f"Use when doing task {i:03d}.")
+        self.assertEqual(run_fast("index", cwd=self.repo).returncode, 0)
+
+        ok165 = run_fast("check", cwd=self.repo)
+        self.assertEqual(ok165.returncode, 0, ok165.stderr)
+        self.assertIn("OK index consistent (165 skills", ok165.stderr)
 
         # Add one more skill -> (+K more skills) count changes -> check fails STALE
-        make_skill(self.repo, "skill-long-workflow-99", "Use when doing task 99.")
+        make_skill(self.repo, "skill-long-workflow-199", "Use when doing task 199.")
         stale = run_fast("check", cwd=self.repo)
         self.assertEqual(stale.returncode, 1)
         self.assertIn("FAIL", stale.stderr)
@@ -787,6 +881,61 @@ class TestInitScan(FastTestBase):
         self.assertNotIn("src/README.md", code_tree)
         # Fallback dir entry point (`custom_backend/manage.py`) discovered
         self.assertIn("custom_backend/manage.py", code_tree[:6])
+
+    def test_init_scan_code_tree_cap_override_and_validation(self) -> None:
+        for i in range(18):
+            p = self.repo / "src" / f"mod_{i:02d}.py"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("x = 1\n", encoding="utf-8")
+        for rel in (
+            "cmd/api/main.go",
+            "custom_backend/manage.py",
+            "packages/ui/index.tsx",
+            "services/gateway/server.ts",
+            "src/app.py",
+            "worker/main.py",
+        ):
+            p = self.repo / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("# entry\n", encoding="utf-8")
+
+        r_default = run_fast("init-scan", str(self.repo), "--json", cwd=self.repo)
+        self.assertEqual(r_default.returncode, 0, r_default.stderr)
+        self.assertEqual(len(json.loads(r_default.stdout)["code_tree"]), 15)
+
+        r22 = run_fast("init-scan", str(self.repo), "--code-tree-cap", "22", "--json", cwd=self.repo)
+        self.assertEqual(r22.returncode, 0, r22.stderr)
+        d22 = json.loads(r22.stdout)
+        self.assertEqual(len(d22["code_tree"]), 22)
+        self.assertIn("- Code tree (22/24 files; entry points first):", d22["text"])
+        self.assertIn("code tree: +2 more", d22["text"])
+        self.assertLessEqual(d22["bytes"], fast.INIT_SCAN_CAP_BYTES)
+
+        # Large --code-tree-cap with small --max-bytes and multibyte UTF-8 stays strictly <= 900 bytes
+        (self.repo / "docs").mkdir(exist_ok=True)
+        (self.repo / "docs" / "id.md").write_text(
+            "# Arsitektur — 🚀\n" + "\n".join(f"## Bagian {i} 日本語" for i in range(40)),
+            encoding="utf-8",
+        )
+        r_capped = run_fast(
+            "init-scan",
+            str(self.repo),
+            "--code-tree-cap",
+            "50",
+            "--max-bytes",
+            "900",
+            cwd=self.repo,
+        )
+        self.assertEqual(r_capped.returncode, 0, r_capped.stderr)
+        self.assertLessEqual(len(r_capped.stdout.rstrip("\n").encode("utf-8")), 900)
+
+        for bad in ("0", "-5"):
+            r_bad = run_fast("init-scan", str(self.repo), "--code-tree-cap", bad, cwd=self.repo)
+            self.assertEqual(r_bad.returncode, 1)
+            self.assertIn("ERROR", r_bad.stderr)
+
+        with self.assertRaises(ValueError):
+            fast.scan_repo_for_init(self.repo, code_tree_cap=0)
 
     def test_code_tree_inherits_walk_sorted_guards_and_22_file_fixture_under_cap(self) -> None:
         # Realistic 22-file cinema-xxl layout (manifests + docs + prisma + web/worker code)
