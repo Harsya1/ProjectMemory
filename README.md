@@ -31,7 +31,7 @@ Fresh sessions forget your build traps and API contracts. Passive wiki notes rot
 
 | Without `project-memory` | With `project-memory` |
 | :--- | :--- |
-| Fresh agents re-read 20+ files and repeat the same debugging mistakes | **Index-first lookup:** reads `.agents/INDEX.md` (`<= 1.5 KB`) + 1 targeted topic `SKILL.md` (`2` reads, `0` directory scans) |
+| Fresh agents re-read 20+ files and repeat the same debugging mistakes | **Index-first lookup:** reads `.agents/INDEX.md` (`<= 1.5 KB`, auto-scales to `4 KB`) + 1 targeted topic `SKILL.md` (`2` reads, `0` directory scans) |
 | Repo bootstrap scans manifests serially across dozens of turns | **Single-pass `fast.py init-scan`:** `<= 8 KB` authoritative digest cuts bootstrap reads from `22 -> 5` (`-77.3%` on `cinema-xxl`, `0` manifest re-reads) |
 | Notes accumulate stale session logs, broken paths, and `-v2` duplicates | **Disk-verified & pruned:** `validate.py --strict-hermes` blocks local paths, broken links, and oversized descriptions; updates replace stale rules in place |
 | Agents either forget to save lessons or silently commit unreviewed edits | **Deterministic drift net + Zero Auto-Commit:** opt-in `Stop` hooks and CI drift checks nudge review, while the human always reviews the diff and commits |
@@ -264,17 +264,19 @@ Repos where `.agents/skills/` is gitignored exit `0` gracefully with `skills not
 **Zero-LLM-token discovery recipes** *(always filter by prefix or symbol—never dump full raw JSON into agent context)*:
 
 ```bash
-# Symbol definitions (Universal Ctags JSON) & live call sites (ripgrep JSON)
-ctags -R --output-format=json -f - . | grep '"function"'
-rg --json "<symbol>"
+# Symbol definitions (Universal Ctags JSON, POSIX grep) & compact call sites (ripgrep)
+ctags -R --exclude=.git --exclude=node_modules --exclude=.venv --exclude=dist --exclude=vendor --output-format=json -f - . | grep '"kind": "function"'
+rg -n --max-count 20 "<symbol>"
 
 # Native framework route dumpers (run directly in the target repo)
-php artisan route:list --json          # Laravel
-bundle exec rails routes               # Rails
-# FastAPI: python3 -c "import json; from app.main import app; print(json.dumps(app.openapi()))" > openapi.json
+php artisan route:list --path=api/billing --json   # Laravel
+bundle exec rails routes                           # Rails
+# FastAPI (writes UTF-8 safely on Windows PowerShell too):
+# python3 -c "import json; from pathlib import Path; from app.main import app; Path('openapi.json').write_text(json.dumps(app.openapi()), encoding='utf-8')"
 
-# Compact route table from openapi.json / swagger.json (Python 3.10+ stdlib, optional prefix filter)
-python3 -c "import json,sys; p=json.load(open(sys.argv[1],encoding='utf-8')).get('paths',{}); pfx=sys.argv[2] if len(sys.argv)>2 else ''; ms={'get','post','put','patch','delete','head','options'}; [print(f'{m.upper():<6} {k}  # '+str(v.get('summary') or v.get('operationId') or '')) for k,ops in sorted(p.items()) if k.startswith(pfx) and isinstance(ops,dict) for m,v in ops.items() if m.lower() in ms and isinstance(v,dict)]" openapi.json /api/billing
+# Compact route table from openapi.json / swagger.json (Python 3.10+ stdlib; optional prefix filter)
+# On native Windows use `python`; in Git Bash prefix MSYS_NO_PATHCONV=1 for leading '/' filters.
+python3 -c "import json,sys; from pathlib import Path; d=json.loads(Path(sys.argv[1]).read_text(encoding='utf-8-sig')); p=d.get('paths') if isinstance(d,dict) else {}; p=p if isinstance(p,dict) else {}; pfx=sys.argv[2] if len(sys.argv)>2 else ''; ms={'get','post','put','patch','delete','head','options','trace'}; [print(f'{m.upper():<7} {k}  # '+' '.join(str(v.get('summary') or v.get('operationId') or '').split())) for k,ops in sorted(p.items()) if k.startswith(pfx) and isinstance(ops,dict) for m,v in ops.items() if m.lower() in ms and isinstance(v,dict)]" openapi.json /api/billing
 ```
 
 </details>
