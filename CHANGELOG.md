@@ -13,7 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Zero-LLM-token companion CLI recipes in `README.md` (`ctags --output-format=json`, `rg --json`, native framework route dumpers, and a Python 3.10+ stdlib `openapi.json` compact route table one-liner) under the `Large repositories` guide.
 
 ### Changed
-- Trimmed `AGENTS_MD_SNIPPET` in `skills/project-memory/scripts/pm.py` and `README.md` (`~36%` smaller baseline), replacing the mechanical `"2+ source files"` trigger with a lean judgment-gated rule for non-obvious workflows, contracts, and repeated traps, plus a `Stop`-hook `--threshold` tuning tip for large repos.
+- Trimmed `AGENTS_MD_SNIPPET` in `skills/project-memory/scripts/pm.py` and `README.md` (`~35%` smaller baseline), replacing the mechanical `"2+ source files"` trigger with a lean judgment-gated rule for non-obvious workflows, contracts, and repeated traps, plus a `Stop`-hook `--threshold` tuning tip for large repos.
 
 ## [1.2.2] - 2026-12-19
 

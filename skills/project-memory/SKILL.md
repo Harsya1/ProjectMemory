@@ -73,7 +73,7 @@ Choose the target before writing:
 - **Naming:** Use specific, kebab-case workflow slugs (`a-z`, `0-9`, `-`, max 64 chars) such as `api-be-fe-integration`, `bff-api-development`, or `cms-form-builder`—never generic slugs (`notes`, `misc`, `project-info`) and never flat `.md` files (`<topic-slug>.md` is NOT auto-discovered across harnesses).
 - **Native discovery:** Antigravity, Gemini CLI, Hermes Agent, Codex, Cursor, and OpenCode discover `.agents/skills/*/SKILL.md` directly (in OpenCode, any same-named `.opencode/skills/<slug>` overrides `.agents/skills/<slug>`; use `pm.py wire --opencode` if a repo also needs a project-local `.opencode/commands/project-memory.md` slash command).
 - **Claude Code bridge (optional, only if repo uses Claude Code):** expose each skill via `pm.py wire` (relative symlink on single-OS POSIX, NTFS junction on single-OS Windows, or portable copy via `--copy` / automatic fallback on shared NTFS, exFAT, FAT32, or UNC mounts).
-- **Trigger reminder (optional):** add a 2-line section in the repo's `AGENTS.md` (and `CLAUDE.md` if present) instructing agents to run `project-memory` after non-trivial workflows, milestones, or repeated corrections.
+- **Trigger reminder (optional):** add a lean section in the repo's `AGENTS.md` (plus `@AGENTS.md` passthrough in existing `CLAUDE.md` via `pm.py wire`) instructing agents to run `project-memory` only after non-obvious workflows, contracts, or repeated traps.
 
 ## Procedure
 
