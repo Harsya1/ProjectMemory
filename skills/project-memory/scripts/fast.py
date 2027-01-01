@@ -43,6 +43,8 @@ from validate import (  # noqa: E402
 )
 
 INDEX_CAP_BYTES = 1536
+INDEX_MID_CAP_BYTES = 2560
+INDEX_MAX_CAP_BYTES = 4096
 OUTLINE_CAP_BYTES = 2048
 OUTLINE_ALL_CAP_BYTES = 8192
 OUTLINE_ALL_ITEM_CAP_BYTES = 700
@@ -444,12 +446,32 @@ def _collect_rows(skills_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
     return rows, warnings
 
 
+def _require_positive_int(name: str, value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} must be >= 1")
+    return value
+
+
+def effective_index_cap(skills_count: int) -> int:
+    """Return deterministic Level-0 INDEX.md UTF-8 byte cap for the given skill count."""
+    if skills_count <= 12:
+        return INDEX_CAP_BYTES
+    if skills_count <= 25:
+        return INDEX_MID_CAP_BYTES
+    return INDEX_MAX_CAP_BYTES
+
+
 def build_index_md(
     rows: list[dict[str, Any]],
-    cap_bytes: int = INDEX_CAP_BYTES,
+    cap_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Render deterministic Level-0 INDEX.md with 6-rung trim ladder + terminal row."""
     sorted_rows = sorted(rows, key=lambda r: r["slug"])
+    eff_cap = (
+        effective_index_cap(len(sorted_rows))
+        if cap_bytes is None
+        else _require_positive_int("cap_bytes", cap_bytes)
+    )
 
     def render_full(desc_limit: int) -> str:
         lines = [
@@ -464,10 +486,11 @@ def build_index_md(
     for limit in (DESC_CAP_CHARS, 40, 20):
         md = render_full(limit)
         size = utf8_len(md)
-        if size <= cap_bytes:
+        if size <= eff_cap:
             return {
                 "markdown": md,
                 "bytes": size,
+                "cap_bytes": eff_cap,
                 "est_tokens": estimate_tokens(size),
                 "desc_limit": limit,
                 "layout": f"full-desc-{limit}",
@@ -481,10 +504,11 @@ def build_index_md(
         no_desc_lines.append(f"| {cell(str(r['slug']))} | {int(r['lines'])} | {int(r['refs'])} |")
     md_no_desc = INDEX_HEADER + "\n".join(no_desc_lines) + "\n"
     size = utf8_len(md_no_desc)
-    if size <= cap_bytes:
+    if size <= eff_cap:
         return {
             "markdown": md_no_desc,
             "bytes": size,
+            "cap_bytes": eff_cap,
             "est_tokens": estimate_tokens(size),
             "desc_limit": 0,
             "layout": "no-desc",
@@ -497,10 +521,11 @@ def build_index_md(
     slug_row_lines = [f"| {cell(str(r['slug']))} |" for r in sorted_rows]
     md_slug = INDEX_HEADER + "\n".join(slug_header + slug_row_lines) + "\n"
     size = utf8_len(md_slug)
-    if size <= cap_bytes:
+    if size <= eff_cap:
         return {
             "markdown": md_slug,
             "bytes": size,
+            "cap_bytes": eff_cap,
             "est_tokens": estimate_tokens(size),
             "desc_limit": 0,
             "layout": "slug-only",
@@ -516,20 +541,21 @@ def build_index_md(
         omitted = total - keep
         footer = f"| ... (+{omitted} more skills) |"
         candidate = INDEX_HEADER + "\n".join(slug_header + slug_row_lines[:keep] + [footer]) + "\n"
-        if utf8_len(candidate) <= cap_bytes:
+        if utf8_len(candidate) <= eff_cap:
             best_md = candidate
             best_omitted = omitted
             break
 
     if not best_md:
         fallback = INDEX_HEADER + f"| ... (+{total} more skills) |\n"
-        best_md = truncate_utf8_bytes(fallback, cap_bytes)
+        best_md = truncate_utf8_bytes(fallback, eff_cap)
         best_omitted = total
 
     size = utf8_len(best_md)
     return {
         "markdown": best_md,
         "bytes": size,
+        "cap_bytes": eff_cap,
         "est_tokens": estimate_tokens(size),
         "desc_limit": 0,
         "layout": "slug-only-truncated",
@@ -544,12 +570,17 @@ def generate_index(
     skills_dir: Path | None = None,
     out_path: Path | None = None,
     dry_run: bool = False,
-    cap_bytes: int = INDEX_CAP_BYTES,
+    cap_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Generate or refresh <repo>/.agents/INDEX.md idempotently and atomically."""
     sdir = skills_dir if skills_dir is not None else repo / ".agents" / "skills"
     target = out_path if out_path is not None else repo / ".agents" / "INDEX.md"
     rows, warnings = _collect_rows(sdir)
+    eff_cap = (
+        effective_index_cap(len(rows))
+        if cap_bytes is None
+        else _require_positive_int("cap_bytes", cap_bytes)
+    )
 
     if not rows:
         if not sdir.is_dir():
@@ -566,6 +597,7 @@ def generate_index(
             "out_path": str(target),
             "skills_count": 0,
             "bytes": 0,
+            "cap_bytes": eff_cap,
             "est_tokens": 0,
             "desc_limit": DESC_CAP_CHARS,
             "layout": "empty",
@@ -575,11 +607,11 @@ def generate_index(
             "skills": [],
         }
 
-    built = build_index_md(rows, cap_bytes=cap_bytes)
+    built = build_index_md(rows, cap_bytes=eff_cap)
     new_md = built["markdown"]
     if built["over_cap"]:
         warnings.append(
-            f"index hit {cap_bytes}-byte cap: {built['omitted_count']} skill(s) summarized "
+            f"index hit {eff_cap}-byte cap: {built['omitted_count']} skill(s) summarized "
             f"under '(+{built['omitted_count']} more skills)'"
         )
 
@@ -606,6 +638,7 @@ def generate_index(
         "out_path": str(target),
         "skills_count": len(rows),
         "bytes": built["bytes"],
+        "cap_bytes": eff_cap,
         "est_tokens": built["est_tokens"],
         "desc_limit": built["desc_limit"],
         "layout": built["layout"],
@@ -677,12 +710,17 @@ def check_index(
     *,
     skills_dir: Path | None = None,
     index_path: Path | None = None,
-    cap_bytes: int = INDEX_CAP_BYTES,
+    cap_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Golden-master round-trip check comparing .agents/INDEX.md against skills on disk."""
     sdir = skills_dir if skills_dir is not None else repo / ".agents" / "skills"
     target = index_path if index_path is not None else repo / ".agents" / "INDEX.md"
     rows, warnings = _collect_rows(sdir)
+    eff_cap = (
+        effective_index_cap(len(rows))
+        if cap_bytes is None
+        else _require_positive_int("cap_bytes", cap_bytes)
+    )
 
     if not rows:
         if not target.is_file():
@@ -691,6 +729,7 @@ def check_index(
                 "index_path": str(target),
                 "skills_count": 0,
                 "index_bytes": 0,
+                "cap_bytes": eff_cap,
                 "est_tokens": 0,
                 "problems": [],
                 "warnings": warnings,
@@ -703,6 +742,7 @@ def check_index(
                 "index_path": str(target),
                 "skills_count": 0,
                 "index_bytes": 0,
+                "cap_bytes": eff_cap,
                 "est_tokens": 0,
                 "problems": [f"ERROR: unreadable index at {target}: {exc}"],
                 "warnings": warnings,
@@ -717,12 +757,13 @@ def check_index(
             "index_path": str(target),
             "skills_count": 0,
             "index_bytes": size,
+            "cap_bytes": eff_cap,
             "est_tokens": estimate_tokens(size),
             "problems": problems,
             "warnings": warnings,
         }
 
-    built = build_index_md(rows, cap_bytes=cap_bytes)
+    built = build_index_md(rows, cap_bytes=eff_cap)
     expected_norm = built["markdown"].rstrip("\n") + "\n"
 
     if not target.is_file():
@@ -731,6 +772,7 @@ def check_index(
             "index_path": str(target),
             "skills_count": len(rows),
             "index_bytes": 0,
+            "cap_bytes": eff_cap,
             "est_tokens": 0,
             "problems": [f"MISSING: index file not found at {target} (run: fast.py index)"],
             "warnings": warnings,
@@ -744,6 +786,7 @@ def check_index(
             "index_path": str(target),
             "skills_count": len(rows),
             "index_bytes": 0,
+            "cap_bytes": eff_cap,
             "est_tokens": 0,
             "problems": [f"ERROR: unreadable index at {target}: {exc}"],
             "warnings": warnings,
@@ -758,6 +801,7 @@ def check_index(
             "index_path": str(target),
             "skills_count": len(rows),
             "index_bytes": built["bytes"],
+            "cap_bytes": eff_cap,
             "est_tokens": built["est_tokens"],
             "problems": [],
             "warnings": warnings,
@@ -772,6 +816,7 @@ def check_index(
         "index_path": str(target),
         "skills_count": len(rows),
         "index_bytes": disk_size,
+        "cap_bytes": eff_cap,
         "est_tokens": estimate_tokens(disk_size),
         "problems": problems,
         "warnings": warnings,
@@ -1500,8 +1545,10 @@ def scan_repo_for_init(
     repo: Path,
     *,
     max_bytes: int = INIT_SCAN_CAP_BYTES,
+    code_tree_cap: int = INIT_SCAN_CODE_TREE_CAP,
 ) -> dict[str, Any]:
     """Produce a deterministic <= max_bytes batched discovery digest for /project-memory init."""
+    _require_positive_int("code_tree_cap", code_tree_cap)
     max_bytes = max(256, int(max_bytes))
     file_cap = min(INIT_SCAN_FILE_CAP_BYTES, max(256, max_bytes // 2))
     warnings: list[str] = []
@@ -1566,8 +1613,18 @@ def scan_repo_for_init(
     else:
         root_lines.extend(map_entries)
 
-    code_tree, code_total = _collect_code_tree(repo, root_dirs, warnings)
+    code_tree, code_total = _collect_code_tree(repo, root_dirs, warnings, cap=code_tree_cap)
     if code_tree:
+        code_budget = max(128, max_bytes // 3)
+        emitted_tree: list[str] = []
+        used_bytes = 0
+        for rel in code_tree:
+            line_bytes = utf8_len(f"  - `{rel}`") + 1
+            if emitted_tree and used_bytes + line_bytes > code_budget:
+                break
+            emitted_tree.append(rel)
+            used_bytes += line_bytes
+        code_tree = emitted_tree
         if code_total > len(code_tree):
             root_lines.append(
                 f"- Code tree ({len(code_tree)}/{code_total} files; entry points first):"
@@ -2047,7 +2104,11 @@ def cmd_init_scan(args: argparse.Namespace) -> int:
     if err or repo is None:
         print(f"ERROR {err}", file=sys.stderr)
         return 1
-    res = scan_repo_for_init(repo, max_bytes=args.max_bytes)
+    try:
+        res = scan_repo_for_init(repo, max_bytes=args.max_bytes, code_tree_cap=args.code_tree_cap)
+    except ValueError as exc:
+        print(f"ERROR {exc}", file=sys.stderr)
+        return 1
     for w in res["warnings"]:
         print(f"WARN {w}", file=sys.stderr)
     if args.json:
@@ -2113,6 +2174,12 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         default=INIT_SCAN_CAP_BYTES,
         help=f"hard UTF-8 byte cap for digest (default: {INIT_SCAN_CAP_BYTES})",
+    )
+    p.add_argument(
+        "--code-tree-cap",
+        type=int,
+        default=INIT_SCAN_CODE_TREE_CAP,
+        help=f"max code-tree paths sampled inside ROOT MAP (default: {INIT_SCAN_CODE_TREE_CAP})",
     )
     p.add_argument("--json", action="store_true", help="print JSON digest + metrics to stdout")
     p.set_defaults(func=cmd_init_scan)

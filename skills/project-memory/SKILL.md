@@ -1,7 +1,7 @@
 ---
 name: project-memory
 description: Use when creating or updating workflow or project SKILL.md.
-version: 1.2.2
+version: 1.3.0
 author: Harsya1 (github.com/Harsya1)
 argument-hint: "[init|save|audit|status|wire|doctor|update] [target]"
 license: MIT
@@ -73,7 +73,7 @@ Choose the target before writing:
 - **Naming:** Use specific, kebab-case workflow slugs (`a-z`, `0-9`, `-`, max 64 chars) such as `api-be-fe-integration`, `bff-api-development`, or `cms-form-builder`—never generic slugs (`notes`, `misc`, `project-info`) and never flat `.md` files (`<topic-slug>.md` is NOT auto-discovered across harnesses).
 - **Native discovery:** Antigravity, Gemini CLI, Hermes Agent, Codex, Cursor, and OpenCode discover `.agents/skills/*/SKILL.md` directly (in OpenCode, any same-named `.opencode/skills/<slug>` overrides `.agents/skills/<slug>`; use `pm.py wire --opencode` if a repo also needs a project-local `.opencode/commands/project-memory.md` slash command).
 - **Claude Code bridge (optional, only if repo uses Claude Code):** expose each skill via `pm.py wire` (relative symlink on single-OS POSIX, NTFS junction on single-OS Windows, or portable copy via `--copy` / automatic fallback on shared NTFS, exFAT, FAT32, or UNC mounts).
-- **Trigger reminder (optional):** add a 2-line section in the repo's `AGENTS.md` (and `CLAUDE.md` if present) instructing agents to run `project-memory` after non-trivial workflows, milestones, or repeated corrections.
+- **Trigger reminder (optional):** add a lean section in the repo's `AGENTS.md` (plus `@AGENTS.md` passthrough in existing `CLAUDE.md` via `pm.py wire`) instructing agents to run `project-memory` only after non-obvious workflows, contracts, or repeated traps.
 
 ## Procedure
 
@@ -83,6 +83,7 @@ Start **index-first**: read `.agents/INDEX.md` if present (or run `python3 <skil
 - Apply the **Target Selection** table above: extend and prune an existing skill in place whenever its scope already covers the topic; create a new `<topic-slug>/SKILL.md` only for a distinct, reusable workflow. Never create versioned sibling copies (`-v2`, `-v3`).
 - If repo-specific companion or legacy skills already exist (in-repo or global), read them first without deleting or forcing removal. Note what they already cover accurately, what gaps need sharper procedural detail, and where older claims conflict with current code.
 - For in-repo targets, check git visibility (`git check-ignore -q .agents/skills/<skill-slug>/SKILL.md`). If gitignored, flag it to the user so they can decide between local-only skills or un-ignoring `.agents/skills/`.
+- **Large repositories (`> ~300–500` files):** map incrementally per domain (`/project-memory save <domain>`) instead of one-shot whole-repo inventories; when the active harness supports non-forked read-only subagents, delegate raw exploration there and keep only a compact verified text summary (~1–2K tokens) in the main session.
 - Completion criterion: exact `<skill-slug>/SKILL.md` target, gitignore status, and existing companion/legacy skill coverage confirmed.
 
 ### 2. Verify Facts Against Disk
@@ -96,6 +97,7 @@ Inspect current repository files, config, scripts, and recent git history for ev
 - **New cross-cutting repo baseline (optional):** start from [project-skill-template.md](./references/project-skill-template.md); delegate deep recurring workflows to topic skills instead of bloating the baseline.
 - **Existing skill:** audit every existing section against current code first. Replace outdated wording and delete obsolete rules before adding new ones.
 - **Continuity & cross-check:** when repo companion/legacy skills exist or Step 1 matched installed harness skills, do not duplicate their accurate specialist rules verbatim. Fill missing gaps and deeper verified details, then list them under `## Related Skills` in two formats only: in-repo siblings as relative links (`- [sibling-skill](../<sibling-slug>/SKILL.md) — <scope>`) and global skills as backticked canonical names (never copy their instructions; never machine-local paths), marking general installed harness skills with `*(optional, if installed in active harness)*` (max 2)—with the precedence rule: agents may continue using existing skills and cross-check here, and when an older skill conflicts with current code on disk, this verified `SKILL.md` wins.
+- **Compression-mode boundary:** Output-compression or minimalism modes (such as `caveman` or `ponytail`) apply to chat replies and code diffs only—never strip verified technical facts, module relationships, step order, or verification coverage inside `SKILL.md` or `references/`. For massive code or route mapping, rely on a deterministic companion CLI (such as `ctags` or `ast-grep`) or repo indexer outside the main prompt loop and record only durable non-obvious workflows here.
 - **Frontmatter rules:**
   - `name` matches `<skill-slug>` (parent directory name).
   - `description` starts with `Use when`, states triggering context only (never summarizes workflow), ends with a period, and stays **<= 60 characters** so Hermes Agent does not clip or reject it.
@@ -134,6 +136,7 @@ Follow the banner with `git diff` and a brief **Added / Updated / Pruned** summa
 - **No ephemeral status prose:** state what the codebase IS today, not historical sprint progress.
 - **No transient breakages or commit hashes:** report fresh regressions or compile errors in your reply; only record durable structural traps (and prune known baseline issues once fixed).
 - **No unverified edits:** if a command, snippet, or file path was not checked in the repo, leave it out.
+- **No style-compression truncation:** keep written `SKILL.md` and `references/` facts, relationships, and checks complete even when terse chat or minimalism modes are active.
 
 ## Verification
 

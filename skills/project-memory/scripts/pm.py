@@ -61,12 +61,10 @@ OPENCODE_CMD_SRC = SKILL_DIR / "assets" / "opencode-command.md"
 
 AGENTS_MD_SNIPPET = (
     "## Project Memory\n\n"
-    "- **Skill lookup (index-first):** If `.agents/INDEX.md` exists, read it first to pick "
-    "the relevant skill instead of scanning or loading every `SKILL.md` in full.\n"
-    "- **Definition of Done:** Before reporting a task complete after modifying 2+ source "
-    "files or resolving a non-trivial workflow, integration, or repeated debugging trap: run "
-    "`/project-memory save` (or `/project-memory audit`) and show the `project-memory:` "
-    "status banner and diff for review.\n"
+    "- Read `.agents/INDEX.md` first (if present) to pick only the relevant `SKILL.md`.\n"
+    "- Run `/project-memory save` (or `audit`) only after solving a non-obvious workflow, "
+    "integration contract, or repeated debugging trap—skip trivial edits, feature+test pairs, "
+    "and pure renames/formatting.\n"
 )
 
 
