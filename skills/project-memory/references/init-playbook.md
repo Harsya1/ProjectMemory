@@ -16,6 +16,7 @@ The `<= 8 KB` digest (`ROOT MAP`, `OVERVIEW`, `MANIFESTS`, `DOCS & SPECS`, `EXIS
   2. **Code entry points (1–2 reads):** 1–2 entry points from `ROOT MAP`'s `Code tree` to confirm real implementation vs stub/doc claims.
   3. **Warned manifests only (0–2 reads):** Only files `init-scan` warned on (if any).
   4. **Existing skills (if present):** Triage via `.agents/INDEX.md` or `fast.py outline --all` rather than loading every `SKILL.md`.
+- **Large repositories (`> ~300–500` files):** Optionally pass `--code-tree-cap 30` to `fast.py init-scan` (stays within the `8 KB` digest cap) for wider entry-point sampling, and delegate raw exploratory reads to a non-forked read-only subagent that returns a distilled verified text summary to the main session. Keep `init` limited to a thin cross-cutting baseline plus 1–3 topic candidates—never auto-generate an exhaustive inventory of thousands of files or hundreds of routes (use deterministic companion CLIs such as `ctags`/`ast-grep` or the user's repo indexer for structural mapping).
 
 ## 2. Docs-vs-Code Conflict Rule
 
